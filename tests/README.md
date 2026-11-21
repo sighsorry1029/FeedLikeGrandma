@@ -1,5 +1,38 @@
 # Regression checks
 
+## Structural refactoring (2026-11-21)
+
+The starting main HEAD was `375f018`; the requested pre-change checkpoint is
+`5199e19` (same tracked tree). Existing untracked `diagnostics/`, generated
+outputs, archived implementations and vendored library internals are excluded.
+The target remains Valheim 1.0.21 Windows x64 client 26249040 / dedicated-server
+26266951. The installed client `assembly_valheim.dll` matches the preserved
+original SHA-256; no publicized reference or new game snapshot was introduced.
+
+Baseline Debug build with `DeployToGame=true`: zero warnings/errors, final merged
+DLL identical to the Steam plugins copy. Existing checks passed: 83 YAML/Orb/
+Cuisine cases, 88 source-linked item-state cases, 143 Orb persistence/codec cases
+on each original role's Mono, and each role's API scan (1,929 direct references,
+58 Harmony contracts, 47 private bindings, hotbar and 13 dynamic contracts).
+
+### Orb rollback helper co-location
+
+`RestoreCustomData` now sits beside its only production caller,
+`TryFinishPendingOrbItem`, in `TamingOrbItemState.cs`. It remains the same private
+method on the same partial type. The source-linked test's duplicate helper is
+removed, so all 88 existing custody/rollback/recovery checks execute the actual
+production primitive. `SetOrRemoveCustomData` remains separate because its
+whitespace-removal policy differs from restoring a previously present empty key.
+
+The post-change Debug build and all 88 checks passed; deployed DLL hash matches.
+A Cecil comparison of all 4,721 merged method signatures, access flags,
+instruction text with symbolic operands, and exception-handler boundaries found
+zero changes. Source/PDB locations and metadata token order are not runtime
+contracts and were not required to match. No new test fixture was added.
+
+These are managed/static checks. Actual Unity startup, item custody during
+multiplayer, RPC transport, owner transfer and saves/reconnects remain untested.
+
 ## Release 1.2.2 (2026-11-05)
 
 - Normal `dotnet build FeedLikeGrandma.csproj -c Release` completed with zero

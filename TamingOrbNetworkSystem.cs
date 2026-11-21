@@ -1126,22 +1126,6 @@ internal static partial class TamingOrbSystem
         }
     }
 
-    private static void RestoreCustomData(
-        ItemDrop.ItemData item,
-        string key,
-        bool hadValue,
-        string? previousValue)
-    {
-        if (hadValue)
-        {
-            item.m_customData[key] = previousValue ?? string.Empty;
-        }
-        else
-        {
-            item.m_customData.Remove(key);
-        }
-    }
-
     private static void SetOrRemoveCustomData(ItemDrop.ItemData item, string key, string value)
     {
         if (string.IsNullOrWhiteSpace(value))

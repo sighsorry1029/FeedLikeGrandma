@@ -165,6 +165,22 @@ internal static partial class TamingOrbSystem
         return true;
     }
 
+    private static void RestoreCustomData(
+        ItemDrop.ItemData item,
+        string key,
+        bool hadValue,
+        string? previousValue)
+    {
+        if (hadValue)
+        {
+            item.m_customData[key] = previousValue ?? string.Empty;
+        }
+        else
+        {
+            item.m_customData.Remove(key);
+        }
+    }
+
     private static bool HasOrbItemIdentity(ItemDrop.ItemData item, string orbId)
     {
         return item != null && !string.IsNullOrEmpty(orbId) &&

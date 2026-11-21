@@ -325,14 +325,6 @@ namespace FeedLikeGrandma
             return state;
         }
 
-        // Existing caller-owned primitive from TamingOrbNetworkSystem; only this
-        // dictionary operation is supplied alongside the unchanged helper source.
-        private static void RestoreCustomData(ItemDrop.ItemData item, string key, bool hadValue, string? value)
-        {
-            if (hadValue) item.m_customData[key] = value ?? string.Empty;
-            else item.m_customData.Remove(key);
-        }
-
         private static void Require(bool condition, string name)
         {
             if (!condition) throw new InvalidOperationException("FAILED: " + name);
