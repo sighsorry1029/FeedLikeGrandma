@@ -493,21 +493,16 @@ internal static class FeedExternalReferenceSupport
             return false;
         }
 
-        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
         Type type = instance.GetType();
 
-        FieldInfo? field = type.GetField(memberName, flags) ??
-                           type.GetFields(flags).FirstOrDefault(candidate =>
-                               string.Equals(candidate.Name, memberName, StringComparison.OrdinalIgnoreCase));
+        FieldInfo? field = TryGetTypeField(type, memberName);
         if (field != null)
         {
             value = field.GetValue(instance);
             return true;
         }
 
-        PropertyInfo? property = type.GetProperty(memberName, flags) ??
-                                 type.GetProperties(flags).FirstOrDefault(candidate =>
-                                     string.Equals(candidate.Name, memberName, StringComparison.OrdinalIgnoreCase));
+        PropertyInfo? property = TryGetTypeProperty(type, memberName);
         if (property == null || !property.CanRead)
         {
             return false;

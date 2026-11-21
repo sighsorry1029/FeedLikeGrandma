@@ -30,6 +30,38 @@ instruction text with symbolic operands, and exception-handler boundaries found
 zero changes. Source/PDB locations and metadata token order are not runtime
 contracts and were not required to match. No new test fixture was added.
 
+### External reference lookup policy reuse
+
+`TryGetRawMemberValue` now calls the existing `TryGetTypeField` and
+`TryGetTypeProperty` instead of repeating their search expressions. Exact-name
+precedence, case-insensitive fallback, field-before-property priority, binding
+flags, unreadable properties and getter exceptions are unchanged. No new cache,
+file, public API or abstraction was introduced.
+
+A temporary .NET Framework probe invoked the actual baseline and final DLLs
+with the same 16 plain managed fixtures, covering static/private/inherited
+members, casing, competing fields/properties, null/missing/write-only members,
+throwing getters and indexers. Both passed, with identical result files. This
+does not initialize CreatureManager/Jotunn or exercise Unity discovery. The
+first PowerShell resolver harness overflowed on the unchanged baseline; the
+compiled probe replaced that harness. This was not a plugin regression.
+
+Final Debug build: zero warnings/errors; Steam deployment matches SHA-256
+`BCA7C0F0304D847D00B41DE1810830941C8CA15DE7B81A57EED47F336AE802B3`.
+The 83 existing YAML/Orb/Cuisine checks and 143 persistence/codec checks per
+original client/server Mono role passed again. Both role API scans retain the
+baseline counts above. Probe inputs/results and Mono logs are retained locally
+under `%TEMP%/flg-structure-20261121-71ece139/`.
+
+The review retained distinct transaction phases, journal/item custody ownership,
+diagnostic parsing, optional-mod guards, config/YAML refresh policy and existing
+UI caches. Further growth/food-resolution simplifications were left unchanged
+because their modest benefit did not justify extending Unity-sensitive test
+fixtures. A possible mounted encumbrance cache becoming stale after only a
+carry-capacity status effect changes was noted for separate reproduction; no
+confirmed bug fix or cache policy change is included here. Game support,
+dependencies, config keys/defaults, formats, RPCs and version remain unchanged.
+
 These are managed/static checks. Actual Unity startup, item custody during
 multiplayer, RPC transport, owner transfer and saves/reconnects remain untested.
 
