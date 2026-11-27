@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.3
+
+- Checked Taming Orb persistence and Feed Barrel ground stacking against Valheim 1.0.30's Windows client and dedicated server assemblies, including stacking with EpicLoot and FineDining. These checks ran outside a live multiplayer session.
+- Simplified the internal code for restoring Orb item data and looking up optional mod data. Existing Orbs, transaction journals and settings keep their current formats.
+- Rewrote the README as a shorter player guide. It keeps all ten images and animations and links directly to food configuration, Orb recovery and diagnostics.
+- For multiplayer, update the host or dedicated server and every client to FeedLikeGrandma 1.2.3, then restart.
+
 ## 1.2.2
 
 - Support EpicLoot ground stacking with the inspected ItemDataManager copies bundled in BowsBeforeHoes, ValheimCuisine, AzuCraftyBoxes and BetterSleepBruh, without requiring PoVPlus.Compat. Preserve each active copy's stacking policy and custom data instead of replacing the whole metadata dictionary.

@@ -1,111 +1,37 @@
 # FeedLikeGrandma
 
-Feed your creatures to tame, grow, heal, and level them up. Carry tames in reusable Taming Orbs, supply food with Feed Barrels, and see what each creature needs at a glance.
+Hand-feed wild creatures to tame them, help their young grow, and raise the level of adult tames. Each meal can also restore health and extend the time a creature stays fed.
 
-[User guide](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md) · [Configuration](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#yaml-configuration)
-
-Click any image or animation to view the original.
-
-## See it in action
-
-### Feed and grow
-
-| Tame a creature | Raise its offspring |
+| Hand-feeding | Food and levels |
 | --- | --- |
-| <a href="https://i.ibb.co/bMwcTLQP/feedtotame.gif"><img src="https://i.ibb.co/bMwcTLQP/feedtotame.gif" alt="Feeding a wild creature until it is tamed" width="320"></a> | <a href="https://i.ibb.co/sddwcmmd/feedtogrow.gif"><img src="https://i.ibb.co/sddwcmmd/feedtogrow.gif" alt="Feeding a juvenile to speed up growth" width="320"></a> |
+| <a href="https://i.ibb.co/bMwcTLQP/feedtotame.gif"><img src="https://i.ibb.co/bMwcTLQP/feedtotame.gif" alt="A player feeding a wild creature" width="320"></a><br>Offer a wild creature its usual food to advance taming. | <a href="https://i.ibb.co/mLRtDGb/feedwithhand.png"><img src="https://i.ibb.co/mLRtDGb/feedwithhand.png" alt="Food icons and progress above a creature" width="320"></a><br>Crouch and look at a creature to see which foods it accepts. |
+| <a href="https://i.ibb.co/sddwcmmd/feedtogrow.gif"><img src="https://i.ibb.co/sddwcmmd/feedtogrow.gif" alt="A juvenile growing after a feed" width="320"></a><br>Feed a tamed juvenile to speed up growth. | <a href="https://i.ibb.co/XfLWnd4q/levelup.gif"><img src="https://i.ibb.co/XfLWnd4q/levelup.gif" alt="A tamed adult gaining a level after feeding" width="320"></a><br>Adults can gain levels up to the configured cap. |
 
-Use suitable food to advance taming or growth while restoring health and adding fed time.
-
-| Level up a tame | Check food and progress |
+| Feed Barrel | Taming Orb |
 | --- | --- |
-| <a href="https://i.ibb.co/XfLWnd4q/levelup.gif"><img src="https://i.ibb.co/XfLWnd4q/levelup.gif" alt="Feeding an adult tame to increase its level" width="320"></a> | <a href="https://i.ibb.co/mLRtDGb/feedwithhand.png"><img src="https://i.ibb.co/mLRtDGb/feedwithhand.png" alt="Manual feeding with food choices and progress" width="320"></a> |
+| <a href="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png"><img src="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png" alt="Feed Barrel selected in the Hammer build menu" width="320"></a><br>Build a barrel from the Hammer’s Misc tab. | <a href="https://i.ibb.co/MxZKWv63/tamingorb.gif"><img src="https://i.ibb.co/MxZKWv63/tamingorb.gif" alt="A player capturing and releasing a tame" width="320"></a><br>Each orb carries one tame with its level, health, and inventory. |
+| <a href="https://i.ibb.co/nq2MNX2m/autofeed.gif"><img src="https://i.ibb.co/nq2MNX2m/autofeed.gif" alt="A creature walking to food beside a Feed Barrel" width="320"></a><br>Leave a clear path so hungry creatures can reach the food. | <a href="https://i.ibb.co/7dfbBWQb/tamingorbs.png"><img src="https://i.ibb.co/7dfbBWQb/tamingorbs.png" alt="Filled Taming Orbs with different creature icons" width="320"></a><br>The icon shows which creature is inside. |
 
-Adults can gain levels through feeding. Set level limits, food values, and special foods for selected levels.
-
-### Feed Barrels
-
-| Automatic feeding | Build a Feed Barrel |
+| BetterRiding dragons | Monstrum mounts |
 | --- | --- |
-| <a href="https://i.ibb.co/nq2MNX2m/autofeed.gif"><img src="https://i.ibb.co/nq2MNX2m/autofeed.gif" alt="A hungry creature collecting food from a Feed Barrel" width="320"></a> | <a href="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png"><img src="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png" alt="Feed Barrel in the Hammer build menu" width="320"></a> |
+| <a href="https://i.ibb.co/RpXMjN1x/dragonbiomerestriction.gif"><img src="https://i.ibb.co/RpXMjN1x/dragonbiomerestriction.gif" alt="A mounted dragon reaching a restricted biome" width="320"></a><br>Choose which biomes restrict dragon flight. | <a href="https://i.ibb.co/yFYKng0D/monstrumtamejump.gif"><img src="https://i.ibb.co/yFYKng0D/monstrumtamejump.gif" alt="A Monstrum mount jumping with its rider" width="320"></a><br>Stay in the saddle when a supported mount jumps. |
 
-Fill a nearby barrel with suitable food. Hungry, calm creatures collect and eat it using their normal movement and eating behavior.
+## Getting started
 
-### Taming Orbs
+Install **BepInExPack Valheim 5.4.2360** and **FeedLikeGrandma** with your mod manager. For multiplayer, install the same FeedLikeGrandma version on the host or dedicated server and every client.
 
-| Capture and release | Find the right creature |
-| --- | --- |
-| <a href="https://i.ibb.co/MxZKWv63/tamingorb.gif"><img src="https://i.ibb.co/MxZKWv63/tamingorb.gif" alt="Capturing and releasing a tame with a Taming Orb" width="320"></a> | <a href="https://i.ibb.co/7dfbBWQb/tamingorbs.png"><img src="https://i.ibb.co/7dfbBWQb/tamingorbs.png" alt="Filled Taming Orbs with creature icons" width="320"></a> |
+- **Feed by hand.** Put an accepted food on your hotbar, aim at a calm creature, and press the food’s hotbar key. One feed uses up to 10 items from that stack by default.
+- **Feed from a barrel.** Stock it with food the animal accepts and keep it near the animal’s floor height. When a hungry, calm creature finds no suitable food on the ground, the barrel drops one portion for it to eat.
+- **Use an orb.** Craft one at a workbench and use it on a living tame within 5 metres. Keep the orb in your inventory during the 4.5-second capture. To release the tame, aim at a nearby surface and use the filled orb from your hotbar.
 
-Store one tamed creature in each reusable orb. Filled orbs show the creature on their icon.
+## Settings
 
-### Riding
+Enter a world once to generate the files under `BepInEx/config/`. In `sighsorry.FeedLikeGrandma.cfg` you can adjust the feed limit, creature level caps, breeding limits, saddle stamina and taming mead bonuses. To give a creature different foods, copy its block from `FeedLikeGrandma/feed.reference.yml` into `FeedLikeGrandma/feed.yml` and edit the copy. The server’s food rules apply in multiplayer.
 
-| Dragon flight restrictions | Monstrum mount jumps |
-| --- | --- |
-| <a href="https://i.ibb.co/RpXMjN1x/dragonbiomerestriction.gif"><img src="https://i.ibb.co/RpXMjN1x/dragonbiomerestriction.gif" alt="Dragon flight blocked in a configured biome" width="320"></a> | <a href="https://i.ibb.co/yFYKng0D/monstrumtamejump.gif"><img src="https://i.ibb.co/yFYKng0D/monstrumtamejump.gif" alt="A supported Monstrum mount jumping with its rider" width="320"></a> |
+When backing up a world, include `FeedLikeGrandma/orb-transactions/` from the host or server’s Valheim save folder. If an orb reports an unfinished action, use it again to check the saved result. [Orb recovery and backups](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#taming-orb)
 
-Tune saddle stamina and encumbrance behavior, with additional options for supported riding mods.
+## Compatibility
 
-## What you get
+**AzuAutoStore** leaves barrel food on the ground for animals. With supported **EpicLoot** and **FineDining** versions, dropped stacks respect magic-item and freshness rules. Orbs preserve **ValheimCuisine** Lox milking cooldowns and **OdinHorse** armor, and respect configured **STUWard** restrictions.
 
-| Feature | What it does |
-| --- | --- |
-| Feeding progression | Food advances taming, growth, or adult levels, and restores health and fed time. |
-| Food display | Shows accepted foods, quality requirements, and current progress. |
-| Feed Barrels | Supply nearby hungry creatures with food they can walk to and eat. |
-| Taming Orbs | Carry a tame with its name, level, health, inventory, saddle, and supported mod data. |
-| Custom rules | Set food values, special level-up foods, growth times, and breeding limits. |
-| Riding and taming boosts | Adjust saddle stamina, riding-skill bonuses, and TamingBoost effects. |
-
-## Start here
-
-| To… | Do this |
-| --- | --- |
-| See accepted foods | Crouch and look at a creature. Food icons require crouching by default. |
-| Feed a creature | Put suitable food on your hotbar, look at the creature, and use it. |
-| Automate feeding | Build a **Feed Barrel** from the Hammer's Misc category and fill it with suitable food. |
-| Capture a tame | Use an empty **Taming Orb** on a living, tamed creature within 5 metres. |
-| Release a tame | Use a filled orb from the hotbar while aiming at a nearby surface. |
-| Customize a creature | Copy its block from `feed.reference.yml` into `feed.yml` and keep only the fields you want to change. |
-
-A feed action can use **up to 10 food items by default**. Change **Max Items Per Feed** to suit your needs.
-
-Keep the orb in your inventory during the 4.5-second effect. For Feed Barrels, leave a clear walking route and keep the barrel and creature near the same floor height.
-
-## Installation
-
-Install with a Valheim mod manager, or place `FeedLikeGrandma.dll` in `BepInEx/plugins/FeedLikeGrandma/`. Requires **BepInExPack Valheim 5.4.2360**.
-
-In multiplayer, install the **same FeedLikeGrandma version on the server and every client**. Start the game and enter a world once to generate the configuration files.
-
-Orb transaction journals belong to the host/server's Valheim save root (`FeedLikeGrandma/orb-transactions/<world UID>.journal`), so profiles using the same world/save root share the history. A valid journal in the current profile's old config folder is automatically copied on the first Orb transaction/recovery; the original is preserved. Conflicting histories are not overwritten or merged. Back up the active shared journal with your world. See the [Taming Orb guide](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#taming-orb) for migration boundaries.
-
-## Configuration
-
-Paths are relative to `BepInEx/config/`:
-
-| File | Use it for |
-| --- | --- |
-| `sighsorry.FeedLikeGrandma.cfg` | Recipes, progression, riding, display settings, and optional integrations. |
-| `FeedLikeGrandma/feed.yml` | Your food values and creature overrides. |
-| `FeedLikeGrandma/feed.reference.yml` | Generated reference for loaded vanilla and modded creatures. |
-
-Edit `feed.yml`, not the generated reference. Both the config and YAML reload automatically; server-synced settings and YAML follow the server in multiplayer.
-
-For an Orb problem, set `[Debug] OrbDiagnostics = On`, reproduce the problem, then set it `Off`. No hotkeys are needed: Orb use or related traffic automatically starts a trace with before/after inventory reports. Traces save after 60 seconds or when disabled/disconnected. Reports are in `BepInEx/config/FeedLikeGrandma/diagnostics` in the running profile. The setting defaults to Off and is local; enable it separately on a remote server for server evidence. See [Orb diagnostics](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#orb-diagnostics) for collection, storage limits and removal of the old standalone diagnostic DLLs.
-
-Many creatures work with their usual foods without a custom block. Foods use a value of **1** unless overridden. See the [configuration guide](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#yaml-configuration) for examples.
-
-## Integrations and support
-
-- **BetterRiding, DragonRiders, and Monstrum:** additional handling for supported mount actions and flight rules.
-- **Creature Level and Loot Control / OdinHorse:** supported modifier and armor data preserved in Taming Orbs.
-- **ValheimCuisine:** Lox milking cooldown handling and Orb state preservation.
-- **STUWard:** Taming Orbs follow configured ward item restrictions. Update both mods on the server and clients.
-- **Expand World Data:** custom biome names in flight restrictions.
-
-These mods are optional. See the [integration guide](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#optional-compatibility) for requirements and limits.
-
-If an orb has an unfinished action, use it again to check its saved result. Keep `FeedLikeGrandma/orb-transactions/` with world backups; do not delete these files to reset an orb. [Orb recovery details](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#taming-orb).
-
-[GitHub](https://github.com/sighsorry1029/FeedLikeGrandma) · [Report an issue](https://github.com/sighsorry1029/FeedLikeGrandma/issues) · [Discord](https://discord.gg/jkcJCq2sK5) · [Changelog](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/Thunderstore/CHANGELOG.md)
+[Full player guide](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md) · [Food rule examples](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#yaml-configuration) · [Orb diagnostics](https://github.com/sighsorry1029/FeedLikeGrandma/blob/main/docs/user-guide.md#orb-diagnostics) · [Report an issue](https://github.com/sighsorry1029/FeedLikeGrandma/issues) · [Discord](https://discord.gg/jkcJCq2sK5)
