@@ -41,7 +41,6 @@ The mod creates these paths under `BepInEx/config/`:
 | `sighsorry.FeedLikeGrandma.cfg` | General, feeding, leveling, riding, and compatibility settings |
 | `FeedLikeGrandma/feed.yml` | Your active feed and prefab overrides |
 | `FeedLikeGrandma/feed.reference.yml` | Generated read-only reference for loaded vanilla and modded prefabs |
-| `FeedLikeGrandma/cache/icons/` | Reusable Taming Orb creature icon cache |
 
 Both the BepInEx config and `feed.yml` reload automatically after a short debounce. When connected to a server, the server copy is authoritative and local client YAML changes are ignored.
 
@@ -229,7 +228,7 @@ The orb preserves:
 - Creature Level and Loot Control modifier, infusion, and extra effect when available
 - OdinHorse armor state when available
 
-A filled orb overlays the captured creature on the green orb icon. Rendered icons are cached under `FeedLikeGrandma/cache/icons/` and reused on later captures.
+A filled orb overlays the captured creature on the green orb icon. Valheim’s local save directory contains the shared icon cache at `FeedLikeGrandma/cache/v1/icons/`. Profiles with matching plugin builds and visual inputs can reuse icons. On first access, the mod removes recognized icons unused for 90 days. Old profile-local icons are left untouched. If an external texture pack changes pixels without changing asset metadata, close the game and remove the generated `.flgicon` files to refresh the previews.
 
 Orb operations retain a saved pending state until the server confirms their result. Moving an orb between inventory slots does not lose this state. If a pending orb is dropped, transferred, or recovered after reconnecting, use it to check the saved result before attempting another capture or release. An uncertain result keeps the contents protected instead of spawning another creature.
 

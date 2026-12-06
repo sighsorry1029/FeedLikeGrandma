@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -16,7 +17,7 @@ internal static partial class TamingOrbSystem
     private const int CreatureIconBorderClearPixels = 2;
     private const string IconCacheRevision = "raw-v4-composite78-border2";
     private const string IconCacheMagic = "FLGICON";
-    private const int IconCacheFormatVersion = 1;
+    private const int IconCacheFormatVersion = 2;
 
     private static readonly Quaternion CreatureIconRotation = Quaternion.Euler(23f, 51f, 25.8f);
     private static readonly Dictionary<ItemDrop.ItemData.SharedData, Dictionary<string, int>> CreatureIconVariants = new(new SharedDataReferenceComparer());
@@ -129,7 +130,8 @@ internal static partial class TamingOrbSystem
             return 0;
         }
 
-        Sprite? creatureIcon = TryLoadCreatureIconFromCache(creaturePrefabName);
+        string? cachePath = GetCreatureIconCachePath(creaturePrefab);
+        Sprite? creatureIcon = TryLoadCreatureIconFromCache(creaturePrefabName, cachePath);
         if ((object?)creatureIcon == null)
         {
             Sprite? renderedCreatureIcon = CreateCreatureIcon(creaturePrefab);
@@ -152,7 +154,7 @@ internal static partial class TamingOrbSystem
 
             if ((object?)creatureIcon != null)
             {
-                TrySaveCreatureIconToCache(creaturePrefabName, creatureIcon);
+                TrySaveCreatureIconToCache(creaturePrefabName, cachePath, creatureIcon);
             }
         }
 
@@ -202,144 +204,115 @@ internal static partial class TamingOrbSystem
         return variant;
     }
 
-    private static Sprite? TryLoadCreatureIconFromCache(string creaturePrefabName)
-    {
-        string cachePath = GetCreatureIconCachePath(creaturePrefabName);
-        if (!File.Exists(cachePath))
-        {
-            return null;
-        }
+    private static Sprite? _hashedOrb;
+    private static string _orbHash = "";
 
+    private static string? GetCreatureIconCachePath(GameObject prefab)
+    {
         try
         {
-            using FileStream stream = File.Open(cachePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using BinaryReader reader = new(stream);
-
-            string magic = reader.ReadString();
-            int version = reader.ReadInt32();
-            int width = reader.ReadInt32();
-            int height = reader.ReadInt32();
-            if (magic != IconCacheMagic ||
-                version != IconCacheFormatVersion ||
-                width <= 0 ||
-                height <= 0 ||
-                width > 1024 ||
-                height > 1024)
+            // The tinted orb is generated once and shared by all composite variants.
+            if (!ReferenceEquals(_hashedOrb, _icon))
             {
-                TryDeleteIconCache(cachePath);
-                return null;
+                using var sha = SHA256.Create();
+                _orbHash = _icon == null ? "" : BitConverter.ToString(sha.ComputeHash(_icon.texture.GetRawTextureData()));
+                _hashedOrb = _icon;
             }
+            string key = RenderIconCache.Key(prefab, prefab.name, IconCacheRevision + _orbHash);
+            return Path.Combine(RenderIconCache.DirectoryPath(), key + ".flgicon");
+        }
+        catch (Exception ex)
+        {
+            FeedLikeGrandmaPlugin.Log.LogDebug($"Creature icon cache unavailable: {ex.Message}");
+            return null;
+        }
+    }
 
-            int pixelCount = checked(width * height);
-            Color32[] pixels = new Color32[pixelCount];
-            for (int i = 0; i < pixelCount; i++)
-            {
-                pixels[i] = new Color32(
-                    reader.ReadByte(),
-                    reader.ReadByte(),
-                    reader.ReadByte(),
-                    reader.ReadByte());
-            }
+    private static Sprite? TryLoadCreatureIconFromCache(string creaturePrefabName, string? cachePath)
+    {
+        if (cachePath == null || !File.Exists(cachePath)) return null;
+        Texture2D? texture = null;
+        try
+        {
+            const int size = CreatureIconSize;
+            const int length = size * size * 4;
+            using var stream = File.Open(cachePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new BinaryReader(stream);
+            // One-byte UTF-8 length, ASCII magic, format version, SHA-256 and RGBA32.
+            if (stream.Length != 1 + IconCacheMagic.Length + 4 + 32 + length ||
+                reader.ReadString() != IconCacheMagic || reader.ReadInt32() != IconCacheFormatVersion) return null;
+            byte[] digest = reader.ReadBytes(32);
+            byte[] pixels = reader.ReadBytes(length);
+            using var sha = SHA256.Create();
+            if (pixels.Length != length || !digest.SequenceEqual(sha.ComputeHash(pixels))) return null;
 
-            Texture2D texture = new(width, height, TextureFormat.RGBA32, false)
+            texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
             {
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 name = $"FLG_{creaturePrefabName}_CachedIcon"
             };
-            texture.SetPixels32(pixels);
+            texture.LoadRawTextureData(pixels);
             texture.Apply();
-            return Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+            var sprite = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+            if (sprite != null)
+            {
+                texture = null;
+                RenderIconCache.Touch(cachePath);
+            }
+            return sprite;
         }
         catch (Exception ex)
         {
             FeedLikeGrandmaPlugin.Log.LogDebug($"Could not load cached {PrefabName} creature icon for {creaturePrefabName}: {ex.Message}");
-            TryDeleteIconCache(cachePath);
             return null;
+        }
+        finally
+        {
+            if (texture != null) UnityEngine.Object.Destroy(texture);
         }
     }
 
-    private static void TrySaveCreatureIconToCache(string creaturePrefabName, Sprite icon)
+    private static void TrySaveCreatureIconToCache(string creaturePrefabName, string? cachePath, Sprite icon)
     {
-        if ((object?)icon == null || (object?)icon.texture == null)
-        {
-            return;
-        }
-
+        if (cachePath == null || icon == null || icon.texture == null) return;
+        string? temporary = null;
         try
         {
-            Directory.CreateDirectory(GetCreatureIconCacheDirectory());
-            Color32[] pixels = icon.texture.GetPixels32();
-            if (pixels.Length == 0)
+            var texture = icon.texture;
+            if (texture.width != CreatureIconSize || texture.height != CreatureIconSize ||
+                texture.format != TextureFormat.RGBA32) return;
+            byte[] pixels = texture.GetRawTextureData();
+            if (pixels.Length != CreatureIconSize * CreatureIconSize * 4) return;
+            string directory = Path.GetDirectoryName(cachePath)!;
+            Directory.CreateDirectory(directory);
+            temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+            using (var stream = File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new BinaryWriter(stream))
+            using (var sha = SHA256.Create())
             {
-                return;
+                writer.Write(IconCacheMagic);
+                writer.Write(IconCacheFormatVersion);
+                writer.Write(sha.ComputeHash(pixels));
+                writer.Write(pixels);
             }
-
-            using FileStream stream = File.Open(GetCreatureIconCachePath(creaturePrefabName), FileMode.Create, FileAccess.Write, FileShare.Read);
-            using BinaryWriter writer = new(stream);
-            writer.Write(IconCacheMagic);
-            writer.Write(IconCacheFormatVersion);
-            writer.Write(icon.texture.width);
-            writer.Write(icon.texture.height);
-            foreach (Color32 pixel in pixels)
-            {
-                writer.Write(pixel.r);
-                writer.Write(pixel.g);
-                writer.Write(pixel.b);
-                writer.Write(pixel.a);
-            }
+            if (File.Exists(cachePath)) File.Replace(temporary, cachePath, null);
+            else File.Move(temporary, cachePath);
+            temporary = null;
         }
         catch (Exception ex)
         {
             FeedLikeGrandmaPlugin.Log.LogDebug($"Could not cache {PrefabName} creature icon for {creaturePrefabName}: {ex.Message}");
         }
-    }
-
-    private static void TryDeleteIconCache(string cachePath)
-    {
-        try
+        finally
         {
-            if (File.Exists(cachePath))
+            if (temporary != null)
             {
-                File.Delete(cachePath);
+                try { File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
-        catch
-        {
-            // Best effort only. A bad cache will be ignored next time if it cannot be deleted now.
-        }
-    }
-
-    private static string GetCreatureIconCacheDirectory()
-    {
-        return Path.Combine(FeedLikeGrandmaPlugin.ConfigDirectoryPath, "cache", "icons");
-    }
-
-    private static string GetCreatureIconCachePath(string creaturePrefabName)
-    {
-        string safeName = SanitizeCacheFileName(creaturePrefabName);
-        uint hash = unchecked((uint)creaturePrefabName.GetStableHashCode());
-        return Path.Combine(GetCreatureIconCacheDirectory(), $"{safeName}-{hash:X8}-{IconCacheRevision}.flgicon");
-    }
-
-    private static string SanitizeCacheFileName(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return "creature";
-        }
-
-        HashSet<char> invalid = new(Path.GetInvalidFileNameChars());
-        char[] chars = name
-            .Select(character => invalid.Contains(character) || char.IsWhiteSpace(character) ? '_' : character)
-            .ToArray();
-        string safe = new string(chars).Trim('_');
-        if (string.IsNullOrWhiteSpace(safe))
-        {
-            safe = "creature";
-        }
-
-        return safe.Length <= 80 ? safe : safe.Substring(0, 80);
     }
 
     private static Sprite? CreateCreatureIcon(GameObject creaturePrefab)

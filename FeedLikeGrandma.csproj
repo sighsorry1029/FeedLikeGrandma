@@ -156,6 +156,7 @@
         <Compile Include="LocalizationManager.cs"/>
         <Compile Include="Plugin.cs"/>
         <Compile Include="TamingOrbIconSystem.cs"/>
+        <Compile Include="RenderIconCache.cs"/>
         <Compile Include="TamingOrbNetworkSystem.cs"/>
         <Compile Include="TamingOrbRecovery.cs"/>
         <Compile Include="TamingOrbDiagnostics.cs"/>

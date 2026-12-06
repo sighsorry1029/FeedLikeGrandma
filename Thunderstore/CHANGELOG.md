@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4
+
+- Profiles using the same Valheim local save folder can now reuse matching Taming Orb icons. Changes to the Orb image, creature appearance or loaded mods can trigger a fresh icon.
+- New icons are stored in `FeedLikeGrandma/cache/v1/icons`. Damaged entries can be rebuilt. The cache removes icons unused for 90 days and abandoned temporary files older than a day.
+- Existing profile caches stay in place. Captured creatures, Orb item data and recovery records keep their current formats.
+- For multiplayer, update the host or dedicated server and all clients to 1.2.4, then restart.
+
 ## 1.2.3
 
 - Checked Taming Orb persistence and Feed Barrel ground stacking against Valheim 1.0.30's Windows client and dedicated server assemblies, including stacking with EpicLoot and FineDining. These checks ran outside a live multiplayer session.
