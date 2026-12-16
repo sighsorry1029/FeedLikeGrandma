@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GameTestClient Condition="'$(GameTestClient)' == ''">$(MSBuildThisFileDirectory)..\runtime\Client</GameTestClient>
+    <Managed>$(GameTestClient)\valheim_Data\Managed</Managed>
+    <Core>$(GameTestClient)\BepInEx\core</Core>
+    <Hare>$(MSBuildThisFileDirectory)..\..\..\CustomCreatures\Creatures\Harebound</Hare>
+    <HasHare Condition="Exists('$(Hare)\HareRig.cs') And Exists('$(Hare)\HareMesh.cs')">true</HasHare>
+    <DefineConstants Condition="'$(HasHare)'=='true'">$(DefineConstants);TEST_HARE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\tools\CreatureWorld.cs.txt;OfflinePlatform.cs" />
+    <Compile Include="WorldHost.cs;Visual.cs;Headless.cs;Effects.cs;Barrel.cs" />
+    <Compile Include="$(Hare)\HareRig.cs;$(Hare)\HareMesh.cs" Condition="'$(HasHare)'=='true'" />
+    <Reference Include="BepInEx" HintPath="$(Core)\BepInEx.dll" Private="false"/>
+    <Reference Include="0Harmony" HintPath="$(Core)\0Harmony.dll" Private="false"/>
+    <Reference Include="$(Managed)\UnityEngine*.dll" Private="false"/>
+    <Reference Include="$(Managed)\Unity.TextMeshPro.dll" Private="false"/>
+    <Reference Include="$(Managed)\assembly_valheim.dll;$(Managed)\assembly_utils.dll;$(Managed)\SoftReferenceableAssets.dll;$(Managed)\Splatform.dll;$(Managed)\com.rlabrecque.steamworks.net.dll;$(Managed)\Unity.InputSystem.dll;$(Managed)\gui_framework.dll" Private="false"/>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

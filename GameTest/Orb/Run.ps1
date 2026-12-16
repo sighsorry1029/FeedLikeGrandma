@@ -1,0 +1,75 @@
+#Requires -Version 5.1
+[CmdletBinding(DefaultParameterSetName='Visual')]
+param(
+    [Parameter(ParameterSetName='Headless',Mandatory)][switch]$Headless,
+    [Parameter(ParameterSetName='Effects',Mandatory)][switch]$Effects,
+    [Parameter(ParameterSetName='Barrel',Mandatory)][switch]$Barrel,
+    [Parameter(ParameterSetName='Visual')][switch]$Film,
+    [string]$Dll,
+    [switch]$PrepareOnly,
+    [ValidateRange(30,1800)][int]$Timeout=420
+)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$gt=Split-Path -Parent $PSScriptRoot
+. (Join-Path $gt 'tools\Scenario.ps1')
+. (Join-Path $gt 'tools\CreatureWorld.ps1')
+$case=$PSCmdlet.ParameterSetName
+$session=Enter-ValheimScenario -GameTest $gt -Name OrbWorld -Mode Client
+try {
+    $root=$session.Client
+    $log=Join-Path $session.LogRoot Client
+    $save=Join-Path $session.SaveRoot Client
+    $plugins=Join-Path $root 'BepInEx\plugins'
+    $manifest=Get-Content -LiteralPath (Join-Path $log 'scenario.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $assembly='valheim_Data\Managed\assembly_valheim.dll'
+    foreach($folder in $root,$manifest.source){
+        if((Get-FileHash -LiteralPath (Join-Path $folder $assembly)).Hash -ne $manifest.assemblySha256){
+            throw 'Client assembly mismatch.'
+        }
+    }
+    if((Get-ChildItem -LiteralPath $plugins -Force) -or (Get-ChildItem -LiteralPath (Join-Path $root 'BepInEx\patchers') -Force)){
+        throw 'Unexpected plugins or patchers in the test session.'
+    }
+    if(!$Dll){$Dll=$session.Dll}
+    $inputDll=(Get-Item -LiteralPath $Dll).FullName
+    $build=Join-Path $log 'build.log'
+    $project=Join-Path $PSScriptRoot 'WorldHost.csproj'
+    & dotnet build $project -c Debug -p:DeployToGame=false -p:NuGetAudit=false "-p:GameTestClient=$root" --nologo *> $build
+    if($LASTEXITCODE){throw "Orb host build failed. See $build"}
+    $hostDll=Join-Path $PSScriptRoot 'bin\Debug\net48\WorldHost.dll'
+    $hostHash=Copy-CreaturePlugin $hostDll (Join-Path $plugins 'WorldHost.dll')
+    $modHash=Copy-CreaturePlugin $inputDll (Join-Path $plugins 'FeedLikeGrandma.dll')
+    $playerLog=Join-Path $log 'player.log'
+    $render=switch($case){
+        'Headless' {'-nographics -nosound'}
+        'Effects'  {'-force-d3d11 -screen-width 960 -screen-height 540'}
+        'Visual'   {'-force-d3d11 -screen-width 960 -screen-height 540 -nosound'}
+        'Barrel'   {'-force-d3d11 -screen-width 960 -screen-height 540 -nosound'}
+    }
+    $launch="-batchmode -public 0 $render -savedir ""$save"" -logfile ""$playerLog"" -flgworld $($session.Id) -orbCase $case"
+    if($Film){$launch+=' -creatureCapture'}
+    $evidence=@("FeedLikeGrandma $modHash run=$($session.Id)","Scenario OrbWorld $case","Args $launch",
+                "Client assembly_valheim $($manifest.assemblySha256)","Host $hostHash")
+    $evidence | Set-Content -LiteralPath (Join-Path $log 'creature-input.txt') -Encoding UTF8
+    if($PrepareOnly){Write-Host "Orb host compiled. No game started. $log";return}
+    $proc=Start-Process -FilePath (Join-Path $root 'valheim.exe') -WindowStyle Hidden -WorkingDirectory $root -ArgumentList $launch -PassThru
+    try {
+        if(!$proc.WaitForExit($Timeout*1000)){throw "Orb $case timeout. See $log"}
+        $status=$proc.ExitCode
+    } finally {
+        try {
+            if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
+            $generated=Join-Path $root 'BepInEx\LogOutput.log'
+            if([IO.File]::Exists($generated)){Copy-Item -LiteralPath $generated -Destination (Join-Path $log 'bepinex.log')}
+        } finally {$proc.Dispose()}
+    }
+    $report=Join-Path $log 'world.log'
+    if(![IO.File]::Exists($report)){throw "Missing world report. See $playerLog"}
+    Get-Content -LiteralPath $report -Tail 12 -Encoding UTF8 | Out-Host
+    if($status -ne 0 -or !(Select-String -LiteralPath $report -Pattern "^PASS OrbWorld $case$") -or
+       !(Select-String -LiteralPath $report -Pattern '^COMPLETE world errors=0 ')){
+        throw "Orb $case failed. See $report"
+    }
+    [pscustomobject]@{Id=$session.Id;Case=$case;Report=$report;Captures=$session.CaptureRoot}
+} finally {Exit-ValheimScenario -Session $session}

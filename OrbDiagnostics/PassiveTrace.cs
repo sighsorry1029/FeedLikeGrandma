@@ -53,8 +53,8 @@ namespace FeedLikeGrandma.OrbDiagnostics
                 foreach (string name in new[] { "TryHandlePlayerUseItem", "TryHandlePendingOrb", "TryRelease" })
                     Add(orb, name, typeof(bool), typeof(Player), typeof(ItemDrop.ItemData));
                 Add(orb, "TryCapture", typeof(bool), typeof(Player), typeof(Character), typeof(ItemDrop.ItemData));
-                Add(orb, "BeginNetworkCapture", typeof(bool), typeof(Player), typeof(ItemDrop.ItemData), typeof(ZDOID), typeof(string), typeof(float));
-                Add(orb, "BeginNetworkRelease", typeof(bool), typeof(Player), typeof(ItemDrop.ItemData), Nested(orb, "CapturedTamePayload"), typeof(string), typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(float));
+                Add(orb, "BeginNetworkCapture", typeof(bool), typeof(Player), typeof(ItemDrop.ItemData), typeof(ZDOID), typeof(string));
+                Add(orb, "BeginNetworkRelease", typeof(bool), typeof(Player), typeof(ItemDrop.ItemData), Nested(orb, "CapturedTamePayload"), typeof(string), typeof(GameObject), typeof(Vector3), typeof(Quaternion));
                 Add(orb, "ResolveOrbItem", typeof(bool), typeof(string), typeof(string), typeof(bool), typeof(string));
                 foreach (string name in new[] { "ReceiveCapturePreparedOnClient", "ReceiveCaptureResultOnClient", "ReceiveReleaseApprovalOnClient", "ReceiveReleaseResultOnClient", "ReceiveOrbRecoveryOnClient", "ReceiveCapturePrepareOnOwner", "ReceiveCaptureCommitOnOwner" })
                     Add(orb, name, typeof(void), typeof(long), typeof(ZPackage));

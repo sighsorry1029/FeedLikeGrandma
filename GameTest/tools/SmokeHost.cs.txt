@@ -1,0 +1,344 @@
+﻿using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using BepInEx;
+using BepInEx.Bootstrap;
+using HarmonyLib;
+using Splatform;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.Rendering;
+
+namespace ValheimGameTest;
+
+// This plugin belongs exclusively to GameTest/runtime/{Client,Server}.
+[BepInPlugin("local.valheimtest.smoke", "Valheim offline smoke host", "1.0.0")]
+public sealed class SmokeHost : BaseUnityPlugin
+{
+    internal static bool Server { get; private set; }
+    internal static LocalPair Pair { get; private set; }
+    private static string logs, saves, captures, plugin, prefab;
+    private static bool capture;
+    private static int errors, renderMessages;
+    private static readonly Harmony Harmony = new Harmony("local.valheimtest.smoke");
+    internal static void Log(string line) => File.AppendAllText(Path.Combine(logs,"world.log"),line+"\n");
+    private static bool Skip() => false;
+    private static bool Succeed(ref bool __result) { __result=true; return false; }
+    private static void Patch(Type type, string target, string prefix = nameof(Skip)) =>
+        Harmony.Patch(AccessTools.Method(type,target), prefix:new HarmonyMethod(typeof(SmokeHost),prefix));
+
+    private static bool LocalPlatform()
+    {
+        if(PlatformManager.DistributionPlatform is OfflinePlatform)return false;
+        PlatformManager.SetDistributionPlatform(new OfflinePlatform());
+        var callback = (AsyncOperationCompletedHandler)Delegate.CreateDelegate(typeof(AsyncOperationCompletedHandler),
+            AccessTools.Method(typeof(PlatformInitializer),"OnInitializeCompleted",new[]{typeof(bool)}));
+        PlatformManager.InitializeAsync(default,callback);
+        AccessTools.Field(typeof(PlatformInitializer),"s_startedStorageInitialization").SetValue(null,true);
+        return false;
+    }
+
+    private static IEnumerable<CodeInstruction> OfflineNet(IEnumerable<CodeInstruction> instructions)
+    {
+        var body=instructions.ToList();
+        int first=body.FindIndex(i=>i.operand is MethodInfo m && m.DeclaringType==typeof(SteamManager) && m.Name=="Initialize");
+        int last=body.FindIndex(i=>i.operand is MethodInfo m && m.DeclaringType==typeof(ZPlayFabMatchmaking) && m.Name=="Initialize");
+        if(first<0 || last<=first || !body.Skip(first).Take(last-first)
+            .Any(i=>i.operand is MethodInfo m && m.DeclaringType==typeof(ZSteamMatchmaking) && m.Name=="Initialize"))
+            throw new InvalidProgramException("Unknown network startup layout");
+        body.RemoveRange(first,last-first+1);
+        return body;
+    }
+
+    private void Awake()
+    {
+        var args=Environment.GetCommandLineArgs();
+        int i=Array.IndexOf(args,"-vtm");
+        if(i<0 || i+1>=args.Length || !Regex.IsMatch(args[i+1],@"^[A-Za-z0-9_-]{1,80}$")) return;
+        string id=args[i+1];
+        var root=new DirectoryInfo(Paths.GameRootPath);
+        if(root.Parent?.Name!="runtime" || root.Parent.Parent?.Name!="GameTest" ||
+            (root.Name!="Client" && root.Name!="Server")) return;
+        Server=root.Name=="Server";
+        string home=root.Parent.Parent.FullName;
+        logs=Path.Combine(home,"logs",id,root.Name);
+        saves=Path.Combine(home,"saves",id,root.Name);
+        captures=Path.Combine(home,"captures",id);
+        try
+        {
+            int saveArg=Array.IndexOf(args,"-savedir");
+            if(saveArg<0 || !String.Equals(args[saveArg+1],saves,StringComparison.OrdinalIgnoreCase) ||
+                !args.Contains("-nosound") || !Application.isBatchMode || !Directory.Exists(saves))
+                throw new IOException("Isolated launch required");
+            string[] request=File.ReadAllLines(Path.Combine(logs,"request.txt"));
+            string mode=request[0];
+            plugin=request[3];
+            prefab=request[4];
+            capture=!Server && request[5]=="yes";
+            Log($"START id={id} role={root.Name} mode={mode} player={Application.unityVersion}");
+            Utils.SetSaveDataPath(saves);
+            Application.logMessageReceived+=OnMessage;
+            Patch(typeof(PlatformInitializer),"InitializePlatform",nameof(LocalPlatform));
+            Patch(typeof(FejdStartup),"AwakeSteam",nameof(Succeed));
+            Patch(typeof(FejdStartup),"AwakePlayFab",nameof(Succeed));
+            if(Server)Patch(typeof(FejdStartup),"ParseServerArguments",nameof(Succeed));
+            Patch(typeof(FejdStartup),"Start");
+            Patch(typeof(FejdStartup),"Update");
+            Patch(AccessTools.TypeByName("MultiBackendMatchmaking"),"Update");
+            Patch(typeof(ZNet),"OpenServer");
+            // Platform preferences are memory-only. These lists otherwise ignore -savedir.
+            Patch(typeof(PlatformPrefs),"Save");
+            Patch(typeof(PlatformPrefs),"DeleteAll");
+            Patch(typeof(PlayerPrefs),"DeleteKey");
+            Patch(typeof(UserManagement.BlockList),"Load");
+            Patch(typeof(UserManagement.BlockList),"Persist");
+            Patch(typeof(UserManagement.MuteList),"Load");
+            Patch(typeof(UserManagement.MuteList),"Persist");
+            Harmony.Patch(AccessTools.Method(typeof(ZNet),"Awake"),
+                transpiler:new HarmonyMethod(typeof(SmokeHost),nameof(OfflineNet)));
+            if(mode=="Pair")Pair=new LocalPair(int.Parse(request[1]),request[2],Harmony);
+            SceneManager.sceneLoaded+=(scene,_)=>Log("SCENE "+scene.name);
+        }
+        catch(Exception e){Finish(e);}
+    }
+
+    private static void OnMessage(string message,string stack,LogType type)
+    {
+        if(type!=LogType.Exception && type!=LogType.Error)return;
+        if(type==LogType.Error && Server && SystemInfo.graphicsDeviceType==GraphicsDeviceType.Null &&
+            (message.StartsWith("AsyncResourceUpload failed.") || message.StartsWith("This custom render path shader") ||
+             message.StartsWith("Could not find material Hidden/Video") || message.StartsWith("Could not find video decode shader")))
+        {renderMessages++; return;}
+        if(++errors<=8)Log(type+" "+message+" "+stack);
+    }
+
+    // Exit the test process after flushing its result. Do not run Unity's normal
+    // logout, profile/cloud sync or application preference writeback.
+    [DllImport("kernel32.dll")] private static extern void ExitProcess(uint code);
+    private static void Finish(Exception failure=null)
+    {
+        uint code=failure==null && errors==0 ? 0u : 1u;
+        try
+        {
+            if(failure!=null)Log("FAIL "+failure);
+            Log($"COMPLETE status={(code==0 ? "PASS" : "FAIL")} errors={errors} headlessRenderMessages={renderMessages}");
+        }
+        finally{ExitProcess(code);}
+    }
+
+    private IEnumerator Start()
+    {
+        if(logs==null)yield break;
+        var test=Run();
+        while(true)
+        {
+            try{if(!test.MoveNext())break;}
+            catch(Exception e){Finish(e);yield break;}
+            yield return test.Current;
+        }
+        Finish();
+    }
+
+    private static IEnumerator Run()
+    {
+        // The dedicated build omits the client's BeforeSceneLoad callback.
+        if(Server)LocalPlatform();
+        var mod=Chainloader.PluginInfos.Values.FirstOrDefault(p=>
+            string.Equals(Path.GetFileName(p.Location),plugin,StringComparison.OrdinalIgnoreCase));
+        if(mod==null || !mod.Instance || !mod.Instance.enabled)
+            throw new InvalidOperationException("Plugin missing or disabled: "+plugin);
+        Log($"PLUGIN {mod.Metadata.GUID} {mod.Metadata.Version}");
+        FejdStartup menu;
+        while(!(menu=FindFirstObjectByType<FejdStartup>()))yield return null;
+        if(!String.Equals(Path.GetFullPath(Utils.GetSaveDataPath(FileHelpers.FileSource.Local)).TrimEnd('\\'),
+            saves,StringComparison.OrdinalIgnoreCase) || !(PlatformManager.DistributionPlatform is OfflinePlatform))
+            throw new Exception($"Save root or platform mismatch: {Utils.GetSaveDataPath(FileHelpers.FileSource.Local)}, {PlatformManager.DistributionPlatform?.GetType()}");
+        bool joining=Pair!=null && !Server;
+        if(!Server)
+        {
+            var profile=new PlayerProfile("vtmsmoke",FileHelpers.FileSource.Local){m_firstSpawn=false};
+            profile.SetName("SmokeTest");
+            if(!profile.Save())throw new IOException("Profile save");
+            Game.SetProfile("vtmsmoke",FileHelpers.FileSource.Local);
+            if(capture && SystemInfo.graphicsDeviceType==GraphicsDeviceType.Null)
+                throw new Exception("Graphics device unavailable");
+        }
+        World world=null;
+        if(!joining)
+        {
+            world=new World("VtmLocal","VtmLocal") {m_fileSource=FileHelpers.FileSource.Local};
+            SaveSystem.SetSaveNumber(0u);
+            world.SaveWorldFWLData(DateTime.Now);
+        }
+        ZNet.m_onlineBackend=OnlineBackendType.CustomSocket;
+        ZNet.SetServer(!joining,false,false,"VtmLocal","",world);
+        ZNet.ResetServerHost();
+        SystemResourceManager.FastLoadScene(menu.m_mainScene);
+        while(!ZNet.instance || !ZNetScene.instance || !ZoneSystem.instance || !Game.instance)yield return null;
+        var net=ZNet.instance;
+        if(net.IsDedicated()!=Server || net.IsServer()==joining || ZNet.IsOpenServer() ||
+            (!joining && ZNet.World!=world))throw new Exception("Unexpected game role or world");
+        if(Server)
+        {
+            while(!ZoneSystem.instance.LocationsGenerated)yield return null;
+            if(Pair!=null)
+            {
+                if(prefab!="" && !ZNetScene.instance.GetPrefab(prefab))throw new Exception("Server prefab unavailable: "+prefab);
+                Pair.Listen();
+                File.WriteAllText(Path.Combine(logs,"ready"),"loopback");
+                while(!Pair.Poll())yield return null;
+                while(!Pair.Confirmed)yield return null;
+            }
+            else if(prefab!="")
+            {
+                if(!ZoneSystem.instance.GetLocationIcon("StartTemple",out var origin))origin=Vector3.up*70;
+                Spawn(origin+Vector3.up*2);
+            }
+        }
+        else
+        {
+            while(!Player.m_localPlayer || !Player.m_localPlayer.IsOnGround() || Player.m_localPlayer.InCutscene())yield return null;
+            yield return new WaitForSeconds(3f);
+            var local=Player.m_localPlayer;
+            while(local.InCutscene() || !local.IsOnGround())yield return null;
+            if(local.IsDead() || !local.GetComponent<ZNetView>().IsOwner())throw new Exception("No live local player");
+            Log($"PLAYER {local.transform.position:F2} hp={local.GetHealth():F1}");
+            if(capture)
+            {
+                EnvMan.instance.m_debugTimeOfDay=true;
+                EnvMan.instance.m_debugTime=.43f;
+                EnvMan.instance.SetForceEnvironment("Clear");
+            }
+            var actor=local.gameObject;
+            if(prefab!="")
+            {
+                actor=Spawn(FindClearing(local.transform.position));
+            }
+            yield return new WaitForSeconds(.75f);
+            if(capture)Capture(actor);
+            if(joining)
+            {
+                Pair.RequestConfirmation();
+                while(!Pair.Confirmed)yield return null;
+            }
+        }
+        Log($"WORLD id={net.GetWorldUID():X16} dedicated={net.IsDedicated()} server={net.IsServer()} peers={net.GetPeerConnections()}");
+        if(!mod.Instance || !mod.Instance.enabled || ZNet.GetConnectionStatus()!=ZNet.ConnectionStatus.Connected ||
+            (Pair!=null && !Pair.Confirmed))throw new Exception("World or plugin no longer active");
+        if(joining)Pair.CloseClient();
+        if(Server && Pair!=null)
+        {
+            while(!File.Exists(Path.Combine(logs,"finish")))yield return null;
+        }
+    }
+
+    private static GameObject Spawn(Vector3 position)
+    {
+        var model=ZNetScene.instance.GetPrefab(prefab);
+        if(!model || model.name!=prefab)throw new ArgumentException("Unknown prefab: "+prefab);
+        var actor=Instantiate(model,position,Quaternion.LookRotation(Vector3.back));
+        if(!actor || !actor.activeInHierarchy)throw new Exception("Spawn failed: "+prefab);
+        Log($"SPAWN {prefab} pos={actor.transform.position:F2} network={actor.GetComponent<ZNetView>()!=null}");
+        return actor;
+    }
+
+    private static Vector3 FindClearing(Vector3 origin)
+    {
+        // The starting circle has tall stones and trees. Prefer open terrain for the shot.
+        int terrain=LayerMask.GetMask("terrain"), solids=LayerMask.GetMask("static_solid","piece","Default");
+        Vector3 best=origin+Vector3.forward*5;
+        float score=float.MaxValue;
+        for(int ring=1;ring<=3;ring++)
+        for(int n=0;n<16;n++)
+        {
+            Vector3 at=origin+Quaternion.Euler(0,22.5f*n,0)*Vector3.forward*(ring*6);
+            if(!Physics.Raycast(at+Vector3.up*12,Vector3.down,out var hit,22,terrain) ||
+                hit.normal.y<.9f || hit.point.y<31)continue;
+            int count=Physics.OverlapSphere(hit.point+Vector3.up*2,5,solids,QueryTriggerInteraction.Ignore).Length;
+            float cost=count*6+ring+Mathf.Abs(hit.point.y-origin.y);
+            if(cost<score){score=cost;best=hit.point;}
+        }
+        var model=ZNetScene.instance.GetPrefab(prefab);
+        bool flies=model && model.TryGetComponent<Character>(out var enemy) && enemy.m_flying;
+        return best+Vector3.up*(flies?3.8f:.3f);
+    }
+
+    private static void Capture(GameObject actor)
+    {
+        if(!actor)throw new Exception("Spawned object was removed before capture");
+        var camera=new GameObject("VtmCapture").AddComponent<Camera>();
+        if(Camera.main && Camera.main!=camera)camera.CopyFrom(Camera.main);
+        camera.enabled=false;
+        camera.cullingMask=~LayerMask.GetMask("UI","UI_inventory","UI_priority","map","map0","map1");
+        camera.nearClipPlane=.15f;
+        camera.farClipPlane=260f;
+        camera.useOcclusionCulling=false;
+        camera.clearFlags=CameraClearFlags.Skybox;
+        camera.fieldOfView=37;
+        var bounds=new Bounds(actor.transform.position+Vector3.up*.65f,Vector3.one*2);
+        foreach(var r in actor.GetComponentsInChildren<Renderer>())
+        {
+            if(!r.enabled)continue;
+            if(r is MeshRenderer)bounds.Encapsulate(r.bounds);
+            if(r is SkinnedMeshRenderer skin)
+            {
+                var pose=new Mesh();
+                try
+                {
+                    skin.BakeMesh(pose);
+                    foreach(var v in pose.vertices)bounds.Encapsulate(skin.transform.TransformPoint(v));
+                }
+                finally{Destroy(pose);}
+            }
+        }
+        float d=Mathf.Clamp(Mathf.Max(bounds.extents.y*3.8f,Mathf.Max(bounds.extents.x,bounds.extents.z)*2.6f),5.5f,44f);
+        int mask=LayerMask.GetMask("Default","static_solid","terrain","piece");
+        Vector3 front=Vector3.ProjectOnPlane(actor.transform.forward,Vector3.up).normalized;
+        if(front.sqrMagnitude<.1f)front=Vector3.back;
+        var vantage=bounds.center+Vector3.up*d;
+        float best=float.PositiveInfinity;
+        foreach(float elevation in new[]{.25f,.50f,.8f})
+        for(int n=0;n<16;n++)
+        {
+            float angle=22.5f*(n-8);
+            var heading=(Quaternion.Euler(0,angle,0)*front+Vector3.up*elevation).normalized;
+            var eye=bounds.center+heading*d;
+            if(Physics.CheckSphere(eye,1.1f,mask,QueryTriggerInteraction.Ignore))continue;
+            float cost=Mathf.Abs(angle-22.5f)+elevation*70;
+            if(Physics.SphereCast(eye,.7f,-heading,out var wall,d*.84f,mask,QueryTriggerInteraction.Ignore))
+                cost+=800*(1-wall.distance/d);
+            if(cost<best){vantage=eye;best=cost;}
+        }
+        // Valheim leaf cards have no colliders. Exclude foreground branches
+        // between the camera and the nearest corner of the live pose.
+        camera.nearClipPlane=Mathf.Max(.15f,d-bounds.extents.magnitude-.25f);
+        camera.transform.position=vantage;
+        Log($"CAMERA pos={vantage:F1} bounds={bounds.extents:F1} distance={d:F1}");
+        camera.transform.LookAt(bounds.center);
+        var rt=new RenderTexture(1280,720,24,RenderTextureFormat.ARGB32){antiAliasing=2};
+        var old=RenderTexture.active;
+        var pixels=new Texture2D(1280,720,TextureFormat.RGB24,false);
+        try
+        {
+            camera.targetTexture=rt;
+            camera.aspect=16f/9;
+            camera.Render();
+            RenderTexture.active=rt;
+            pixels.ReadPixels(new Rect(0,0,1280,720),0,0,false);
+            File.WriteAllBytes(Path.Combine(captures,"client.png"),ImageConversion.EncodeToPNG(pixels));
+            Log("CAPTURE client.png");
+        }
+        finally
+        {
+            RenderTexture.active=old;
+            camera.targetTexture=null;
+            rt.Release();
+            Destroy(rt);Destroy(pixels);Destroy(camera.gameObject);
+        }
+    }
+}

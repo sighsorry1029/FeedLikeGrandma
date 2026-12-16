@@ -24,6 +24,7 @@ internal static partial class TamingOrbSystem
 
     internal static void EndNetworkSession()
     {
+        ClearCreatureVisuals();
         ShutdownOrbTransactions();
     }
 
@@ -327,7 +328,11 @@ internal static partial class TamingOrbSystem
                 OrbReleaseResult result = OrbReleaseResult.SuccessResult(request, spawnedId);
                 if (PersistReleaseResult(transaction, result))
                 {
-                    if (ServerReleaseTransactions.TryGetValue(entry.TransactionId, out ServerReleaseTransaction? live)) live.Result = result;
+                    if (ServerReleaseTransactions.TryGetValue(entry.TransactionId, out ServerReleaseTransaction? live))
+                    {
+                        live.Result = result;
+                        OrbUses.Cancel(live.RequesterPeerId, entry.TransactionId);
+                    }
                     if (_orbJournal!.TryGet(entry.TransactionId, out TamingOrbJournal.Entry? saved) && saved != null) entry = saved;
                 }
             }
@@ -351,7 +356,10 @@ internal static partial class TamingOrbSystem
                 }
             }
             else if (ServerCaptureTransactions.TryGetValue(entry.TransactionId, out ServerCaptureTransaction? live) && live.Phase == OrbCaptureServerPhase.Committing)
+            {
+                live.Recovering = true;
                 ForwardCaptureCommit(live);
+            }
         }
         return entry!;
     }

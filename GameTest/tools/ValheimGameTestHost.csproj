@@ -1,0 +1,19 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <Managed>$(Runtime)\valheim_Data\Managed</Managed>
+    <Managed Condition="'$(Role)'=='Server'">$(Runtime)\valheim_server_Data\Managed</Managed>
+    <Core>$(Runtime)\BepInEx\core</Core>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="SmokeHost.cs.txt;OfflinePlatform.cs.txt;LocalPair.cs.txt" />
+    <Reference Include="$(Core)\BepInEx.dll;$(Core)\0Harmony.dll" Private="false" />
+    <Reference Include="$(Managed)\UnityEngine*.dll" Private="false" />
+    <Reference Include="$(Managed)\assembly_valheim.dll;$(Managed)\assembly_utils.dll;$(Managed)\SoftReferenceableAssets.dll;$(Managed)\Splatform.dll;$(Managed)\com.rlabrecque.steamworks.net.dll;$(Managed)\Unity.InputSystem.dll;$(Managed)\gui_framework.dll" Private="false" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

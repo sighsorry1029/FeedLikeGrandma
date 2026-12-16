@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+- Removed the 4.5-second wait for Taming Orb captures and releases. Each action has its own visual and sound effects. You see and hear them immediately when you start a valid attempt. Nearby players get the effect once the server confirms success.
+- All your Orbs share a 1-second cooldown after a successful capture or release. Other players have their own cooldowns. Wait for the current action to finish before using another Orb. If the server rejects an attempt, you can retry after a quarter of a second.
+- You can now aim at a visible tame up to 5 metres away and capture it from the hotbar, even beyond normal interaction range. Release range stays at 5 metres.
+- Dropped Orbs float between two rotating chitin rings. Up close, a filled Orb shows a miniature of the creature inside, with a portrait as a fallback. The inventory icon also shows the captured creature.
+- The Feed Barrel is now a flat wooden trough that displays up to 12 stacks in a 4-by-3 layout. Storage capacity and one-at-a-time feeding are unchanged. Choose glowing knots with `Ectoplasm` (default) or plain wood with `Default`.
+- Configuration Manager now shows `98 - Debug` and `99 - Compatibility` at the bottom. Existing configuration keys, stored Orbs and recovery records keep their current formats.
+- For multiplayer, update the host or dedicated server and all clients to 1.3.0, then restart.
+
 ## 1.2.4
 
 - Profiles using the same Valheim local save folder can now reuse matching Taming Orb icons. Changes to the Orb image, creature appearance or loaded mods can trigger a fresh icon.

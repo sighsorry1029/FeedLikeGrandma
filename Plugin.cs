@@ -37,10 +37,12 @@ internal enum RuntimeRefreshFlags
 public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
 {
     internal const string ModName = "FeedLikeGrandma";
-    internal const string ModVersion = "1.2.4";
+    internal const string ModVersion = "1.3.0";
     internal const string Author = "sighsorry";
     private const string ModGuid = $"{Author}.{ModName}";
     private static readonly string ConfigFileName = $"{ModGuid}.cfg";
+    private const string DebugSection = "Debug";
+    private const string CompatibilitySection = "06 - Compatibility";
     private static readonly string ConfigFileFullPath = Path.Combine(Paths.ConfigPath, ConfigFileName);
     internal static readonly string ConfigDirectoryPath = Path.Combine(Paths.ConfigPath, ModName);
     internal static readonly string YamlFileFullPath = Path.Combine(ConfigDirectoryPath, "feed.yml");
@@ -289,6 +291,7 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
         FeedAzuAutoStoreCompatibility.Shutdown();
         FeedBarrelDropProtection.Shutdown();
         FeedAutoFeedSystem.Shutdown();
+        FeedBarrelDisplay.ClearTemplates();
         FeedProcreationSystem.Shutdown();
         FeedSystem.Shutdown();
         FeedHoverHud.Shutdown();
@@ -313,11 +316,10 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
         const string leveling = "03 - Leveling";
         const string meadTamer = "04 - MeadTamer";
         const string riding = "05 - Riding";
-        const string compatibility = "06 - Compatibility";
 
         // Diagnostics are local controls, including on a listen host. They never
         // grant a client permission to enable collection on a remote server.
-        OrbDiagnostics = config("Debug", "OrbDiagnostics", Toggle.Off,
+        OrbDiagnostics = config(DebugSection, "OrbDiagnostics", Toggle.Off,
             "Local, read-only Taming Orb diagnostics. Usage: set On, enter a world, reproduce the Orb problem, then set Off. No hotkeys or restart required. Does not repair Orbs.\n" +
             "Client: keep the affected Orb and, if available, a working Orb in your inventory. Orb use or related Orb traffic automatically starts a trace with before/after inventory reports when available. Off, disconnect, world change or 60 seconds saves it; while On, the next Orb activity starts another trace.\n" +
             "Reports: BepInEx/config/FeedLikeGrandma/diagnostics in the running profile (uses the active BepInEx config directory). Send the matching .txt and .json files, attempt time/Orb slots, and LogOutput.log. Reports stay local and can include creature names and world/transaction IDs.\n" +
@@ -344,7 +346,7 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
             "Build cost for Feed Barrel. Format: ItemPrefab:Amount,OtherPrefab:Amount. Leave empty to disable the Feed Barrel and container auto-feed.", order: 960);
 
         FeedBarrelMaterialStyle = config(general, "Feed Barrel Material", FeedBarrelMaterial.Ectoplasm,
-            "Visual material for Feed Barrel. Ectoplasm applies Valheim's ectoplasm_mat and regenerates the hammer piece icon; Default keeps the source barrel material.", order: 950);
+            "Ectoplasm lights the knots and cracks in the Feed Barrel. Default uses plain wood. Both styles display up to 12 stacks on the same flat trough.", order: 950);
 
         FeedBarrelContainerColumns = config(general, "Feed Barrel Container Columns", 6,
             new ConfigDescription(
@@ -421,16 +423,16 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
         EncumberedMountStaminaRegenMultiplier = config(riding, "Encumbered Mount Stamina Regen Multiplier", 0f,
             new ConfigDescription("Base multiplier applied to saddle stamina regeneration while the local rider is encumbered. At x0, Riding skill cannot restore regeneration.", new AcceptableValueRange<float>(0f, 10f)), order: 930);
 
-        BlockEncumberedDragonFlight = config(compatibility, "Block Encumbered Dragon Flight", Toggle.On,
+        BlockEncumberedDragonFlight = config(CompatibilitySection, "Block Encumbered Dragon Flight", Toggle.On,
             "If on, BetterRiding dragons cannot start or continue flying while the local rider is encumbered.", order: 1000);
 
-        BetterRidingFeedHealPriority = config(compatibility, "FLG Feed Heal Priority", Toggle.On,
+        BetterRidingFeedHealPriority = config(CompatibilitySection, "FLG Feed Heal Priority", Toggle.On,
             "If on, FLG reapplies its automatic feed/heal result after other OnConsumedItem postfixes such as BetterRiding's full heal.", order: 990);
 
-        MonstrumMountJumpCompatibility = config(compatibility, "Monstrum Mount Jump Compatibility", Toggle.On,
+        MonstrumMountJumpCompatibility = config(CompatibilitySection, "Monstrum Mount Jump Compatibility", Toggle.On,
             "If on, jump stays on the saddle for Monstrum and MonstrumDeepNorth rideable creatures instead of triggering their forced dismount path.", synchronizedSetting: false, order: 980);
 
-        DefaultDragonRestrictedBiomes = config(compatibility, "Default Dragon Restricted Biomes", "Ashlands",
+        DefaultDragonRestrictedBiomes = config(CompatibilitySection, "Default Dragon Restricted Biomes", "Ashlands",
             "Comma-separated biome names used for dragons without a prefab restrictedBiome override. Leave empty for no global default; prefab restrictedBiome entries still apply. Expand World Data custom biome display names are supported when available.", order: 960);
     }
 
@@ -824,11 +826,19 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
     private ConfigEntry<T> config<T>(string group, string name, T value, ConfigDescription description, bool synchronizedSetting = true, int? order = null)
     {
         object[] tags = description.Tags ?? Array.Empty<object>();
-        if (order.HasValue)
+        // ConfigManager sorts descending. Keep the original group for cfg and ServerSync.
+        ConfigurationManagerAttributes? display = group switch
         {
+            DebugSection => new() { Category = "98 - Debug", CategoryOrder = -98 },
+            CompatibilitySection => new() { Category = "99 - Compatibility", CategoryOrder = -99 },
+            _ => order.HasValue ? new ConfigurationManagerAttributes() : null
+        };
+        if (display != null)
+        {
+            display.Order = order;
             object[] orderedTags = new object[tags.Length + 1];
             Array.Copy(tags, orderedTags, tags.Length);
-            orderedTags[orderedTags.Length - 1] = new ConfigurationManagerAttributes { Order = order.Value };
+            orderedTags[orderedTags.Length - 1] = display;
             tags = orderedTags;
         }
 
@@ -848,6 +858,7 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
         [UsedImplicitly] public int? Order = null;
         [UsedImplicitly] public bool? Browsable = null;
         [UsedImplicitly] public string? Category = null;
+        [UsedImplicitly] public int? CategoryOrder = null;
         [UsedImplicitly] public Action<ConfigEntryBase>? CustomDrawer = null;
     }
 }

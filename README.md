@@ -22,7 +22,7 @@ Install **BepInExPack Valheim 5.4.2360** and **FeedLikeGrandma** with your mod m
 
 - **Feed by hand.** Put an accepted food on your hotbar, aim at a calm creature, and press the food’s hotbar key. One feed uses up to 10 items from that stack by default.
 - **Feed from a barrel.** Stock it with food the animal accepts and keep it near the animal’s floor height. When a hungry, calm creature finds no suitable food on the ground, the barrel drops one portion for it to eat.
-- **Use an orb.** Craft one at a workbench and use it on a living tame within 5 metres. Keep the orb in your inventory during the 4.5-second capture. To release the tame, aim at a nearby surface and use the filled orb from your hotbar.
+- **Use an orb.** Craft one at a workbench and use it on a living tame within 5 metres. To release it, aim at a nearby surface and use the filled orb from your hotbar. Each successful capture or release starts a 1-second cooldown shared by all your orbs.
 
 ## Settings
 

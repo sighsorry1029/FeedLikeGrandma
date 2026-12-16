@@ -1,0 +1,54 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using BepInEx;
+
+// Shared only by the dedicated creature test hosts. They are never installed
+// in the user's live plugins folder or included in the mod under test.
+internal static class CreatureWorld
+{
+    internal static string Saves { get; private set; }
+    internal static string Captures { get; private set; }
+    internal static bool CaptureRequested { get; private set; }
+
+    internal static bool Open(string[] args, int index, out string run, out string report)
+    {
+        report = run = null;
+        if(index < 0 || index + 1 >= args.Length || !args.Contains("-batchmode")) return false;
+        run = args[index+1];
+        if (!Regex.IsMatch(run, @"\A[0-9]{8}-[0-9]{6}-[a-f0-9]{10}\z", RegexOptions.IgnoreCase)) return false;
+        var root = new DirectoryInfo(Paths.GameRootPath);
+        if(root.Name != "Client" || root.Parent?.Name != "runtime" || root.Parent.Parent?.Name != "GameTest")
+            return false;
+        string home = root.Parent.Parent.FullName;
+        string logs = Path.Combine(home, "logs", run, "Client");
+        Saves = Path.Combine(home, "saves", run, "Client");
+        Captures = Path.Combine(home, "captures", run);
+        CaptureRequested = args.Contains("-creatureCapture");
+        int path = Array.IndexOf(args,"-savedir");
+        if (path < 0 || path + 1 >= args.Length ||
+            !string.Equals(Path.GetFullPath(args[path+1]), Saves, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(Path.Combine(root.FullName,".vtm.json")) ||
+            !File.Exists(Path.Combine(logs,"creature-input.txt")) || !Directory.Exists(Saves)) return false;
+        report = Path.Combine(logs,"world.log");
+        return !File.Exists(report);
+    }
+
+    // These game preferences and block lists otherwise ignore -savedir.
+    internal static void ProtectPreferences(Action<Type,string,string> patch, string skip)
+    {
+        patch(typeof(PlatformPrefs),"Save",skip);
+        patch(typeof(PlatformPrefs),"DeleteAll",skip);
+        patch(typeof(UnityEngine.PlayerPrefs),"DeleteKey",skip);
+        patch(typeof(UserManagement.BlockList),"Load",skip);
+        patch(typeof(UserManagement.BlockList),"Persist",skip);
+        patch(typeof(UserManagement.MuteList),"Load",skip);
+        patch(typeof(UserManagement.MuteList),"Persist",skip);
+    }
+
+    // Never invoke the ordinary logout/save sequence of the game in this test process.
+    [DllImport("kernel32.dll", EntryPoint="ExitProcess")]
+    internal static extern void Exit(uint code);
+}

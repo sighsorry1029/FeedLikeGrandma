@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -10,32 +11,21 @@ namespace FeedLikeGrandma;
 internal static class FeedBarrelSystem
 {
     internal const string PrefabName = "FLG_FeedBarrel";
+    internal const float BedHeight = .768f;
     private const string SourcePrefabName = "piece_chest_barrel";
-    private const string EctoplasmMaterialName = "ectoplasm_mat";
     private const int DefaultColumns = 6;
     private const int DefaultRows = 2;
     private const int MinColumns = 6;
     private const int MaxColumns = 8;
     private const int MinRows = 2;
     private const int MaxRows = 100;
-    private const int IconSize = 128;
-    private const int IconLayer = 30;
 
     private static GameObject? _prefab;
     private static GameObject? _prefabContainer;
-    private static readonly Dictionary<string, Material> MaterialLookupCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> MaterialLookupMissCache = new(StringComparer.OrdinalIgnoreCase);
-    private static List<RendererMaterialSnapshot>? _originalMaterials;
-    private static Sprite? _originalIcon;
-    private static Sprite? _ectoplasmIcon;
-    private static bool _materialLookupCacheBuilt;
+    private static Material? _wood, _spirit;
+    private static Sprite? _plainIcon, _spiritIcon;
 
-    internal static void OnGameDataChanged()
-    {
-        MaterialLookupCache.Clear();
-        MaterialLookupMissCache.Clear();
-        _materialLookupCacheBuilt = false;
-    }
+    internal static void OnGameDataChanged() => FeedBarrelDisplay.ClearTemplates();
 
     internal static bool IsEnabled => !string.IsNullOrWhiteSpace(FeedLikeGrandmaPlugin.FeedBarrelRecipe.Value);
 
@@ -130,6 +120,7 @@ internal static class FeedBarrelSystem
             return null;
         }
 
+        InstallTrough(prefab);
         _prefab = prefab;
         return _prefab;
     }
@@ -147,9 +138,8 @@ internal static class FeedBarrelSystem
             piece.m_description = FeedLocalization.FeedBarrelDescriptionToken;
             piece.m_enabled = enabled;
             piece.m_category = Piece.PieceCategory.Misc;
-            StoreOriginalIcon(piece);
-            StoreOriginalMaterials(prefab);
-            ApplyConfiguredMaterial(prefab, piece);
+            Sprite? icon = UseEctoplasm ? _spiritIcon : _plainIcon;
+            if (icon) piece.m_icon = icon;
 
             if (configureBuildRequirements && (object?)objectDb != null)
             {
@@ -174,6 +164,12 @@ internal static class FeedBarrelSystem
             return;
         }
 
+        // This hook also refreshes existing pieces on a live config change.
+        Material? material = UseEctoplasm ? _spirit : _wood;
+        if (material && container.TryGetComponent(out WearNTear wear) && wear.m_new &&
+            wear.m_new.TryGetComponent(out MeshRenderer renderer) && renderer.sharedMaterial != material)
+            renderer.sharedMaterial = material;
+
         GetConfiguredContainerSize(out int columns, out int rows);
         container!.m_width = columns;
         container.m_height = rows;
@@ -188,28 +184,78 @@ internal static class FeedBarrelSystem
         inventory.InventoryHeight() = rows;
     }
 
-    private static void ApplyConfiguredMaterial(GameObject prefab, Piece piece)
+    private static bool UseEctoplasm =>
+        FeedLikeGrandmaPlugin.FeedBarrelMaterialStyle.Value == FeedLikeGrandmaPlugin.FeedBarrelMaterial.Ectoplasm;
+
+    private static void InstallTrough(GameObject prefab)
     {
-        RestoreOriginalMaterials();
-        piece.m_icon = _originalIcon;
-
-        if (FeedLikeGrandmaPlugin.FeedBarrelMaterialStyle.Value != FeedLikeGrandmaPlugin.FeedBarrelMaterial.Ectoplasm)
+        AssetBundle? bundle = null;
+        try
         {
-            return;
+            // Only replace the inactive clone's shell. Keep its existing ZNetView,
+            // Piece, Container, build rules, access checks, sounds and damage policy.
+            var wear = prefab.GetComponent<WearNTear>();
+            var container = prefab.GetComponent<Container>();
+            var collider = prefab.transform.Find("collider");
+            if (!wear || !wear.m_new || wear.m_new.transform.parent != prefab.transform ||
+                wear.m_new != wear.m_worn || wear.m_new != wear.m_broken ||
+                !collider || !collider.GetComponent<Collider>())
+                throw new InvalidDataException("Unexpected barrel hierarchy.");
+
+            using Stream stream = typeof(FeedBarrelSystem).Assembly.GetManifestResourceStream("FeedLikeGrandma.ElderBarrel")
+                ?? throw new InvalidDataException("Missing trough bundle.");
+            using MemoryStream data = new();
+            stream.CopyTo(data);
+            bundle = AssetBundle.LoadFromMemory(data.ToArray());
+            if (!bundle) throw new InvalidDataException("Invalid trough bundle.");
+            bool visuals = SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null &&
+                           !(ZNet.instance && ZNet.instance.IsDedicated());
+            var model = bundle!.LoadAsset<GameObject>(visuals ? "trough" : "body");
+            if (!model || !model.GetComponent<BoxCollider>())
+                throw new InvalidDataException("Missing trough body.");
+
+            var icon = bundle.LoadAsset<Sprite>("icon");
+            var plain = bundle.LoadAsset<Sprite>("plainIcon");
+            var spirit = visuals ? model.GetComponent<MeshRenderer>()?.sharedMaterial : null;
+            var wood = visuals ? bundle.LoadAsset<Material>("wood") : null;
+            if (!icon || !plain || (visuals && (!spirit || !wood || !model.GetComponent<MeshFilter>()?.sharedMesh)))
+                throw new InvalidDataException("Incomplete trough visuals.");
+
+            var body = UnityEngine.Object.Instantiate(model, prefab.transform, false);
+            body.name = "New";
+            body.layer = collider.gameObject.layer;
+            // WearNTear controls the snow level. Its lid mesh displaces vertices
+            // in local Y, so fit both its footprint and its depth to the tray.
+            if (wear.m_snow && wear.m_snow.transform.parent == prefab.transform)
+            {
+                var snow = wear.m_snow.transform;
+                var bounds = wear.m_snow.localBounds;
+                if (bounds.size.x > 0 && bounds.size.z > 0)
+                {
+                    snow.localScale = new Vector3(1.54f / bounds.size.x, .22f, .93f / bounds.size.z);
+                    snow.localPosition = Vector3.up * (BedHeight - .006f) - Vector3.Scale(bounds.center, snow.localScale);
+                }
+            }
+            var previous = wear.m_new;
+            wear.m_new = wear.m_worn = wear.m_broken = body;
+            // Fragment only the timber, never the decorations or their displayed food.
+            wear.m_fragmentRoots = new[] { body };
+            container.m_open = container.m_closed = null;
+            UnityEngine.Object.DestroyImmediate(previous);
+            UnityEngine.Object.DestroyImmediate(collider.gameObject);
+            _spiritIcon = icon;
+            _plainIcon = plain;
+            _spirit = spirit;
+            _wood = wood;
+            if (visuals) prefab.AddComponent<FeedBarrelDisplay>();
         }
-
-        Material? material = ResolveMaterial(EctoplasmMaterialName);
-        if ((object?)material == null)
+        catch (Exception ex)
         {
-            FeedLikeGrandmaPlugin.Log.LogWarning($"{PrefabName} material '{EctoplasmMaterialName}' was not found. Using default barrel material.");
-            return;
+            FeedLikeGrandmaPlugin.Log.LogWarning($"Could not install {PrefabName} model. Keeping the storage barrel. {ex}");
         }
-
-        ApplyMaterialOverride(prefab, material);
-        _ectoplasmIcon ??= RenderPieceIcon(prefab);
-        if ((object?)_ectoplasmIcon != null)
+        finally
         {
-            piece.m_icon = _ectoplasmIcon;
+            if (bundle) bundle!.Unload(false);
         }
     }
 
@@ -359,359 +405,6 @@ internal static class FeedBarrelSystem
         return ZNetScene.instance.NamedPrefabs().TryGetValue(hash, out GameObject hashedPrefab) ? hashedPrefab : null;
     }
 
-    private static void StoreOriginalIcon(Piece piece)
-    {
-        _originalIcon ??= piece.m_icon;
-    }
-
-    private static void StoreOriginalMaterials(GameObject prefab)
-    {
-        if (_originalMaterials != null)
-        {
-            return;
-        }
-
-        _originalMaterials = GetVisualRenderers(prefab)
-            .Select(renderer => new RendererMaterialSnapshot(renderer, renderer.sharedMaterials.ToArray()))
-            .ToList();
-    }
-
-    private static void RestoreOriginalMaterials()
-    {
-        if (_originalMaterials == null)
-        {
-            return;
-        }
-
-        foreach (RendererMaterialSnapshot snapshot in _originalMaterials)
-        {
-            if ((object?)snapshot.Renderer != null)
-            {
-                snapshot.Renderer.sharedMaterials = snapshot.Materials.ToArray();
-            }
-        }
-    }
-
-    private static void ApplyMaterialOverride(GameObject prefab, Material material)
-    {
-        foreach (Renderer renderer in GetVisualRenderers(prefab))
-        {
-            Material[] materials = renderer.sharedMaterials;
-            if (materials.Length == 0)
-            {
-                continue;
-            }
-
-            Material[] updatedMaterials = new Material[materials.Length];
-            for (int index = 0; index < updatedMaterials.Length; index++)
-            {
-                updatedMaterials[index] = material;
-            }
-
-            renderer.sharedMaterials = updatedMaterials;
-        }
-    }
-
-    private static Material? ResolveMaterial(string materialName)
-    {
-        string normalizedName = NormalizeMaterialName(materialName);
-        if (normalizedName.Length == 0 || MaterialLookupMissCache.Contains(normalizedName))
-        {
-            return null;
-        }
-
-        EnsureMaterialLookupCache(force: false);
-        if (TryResolveCachedMaterial(materialName, normalizedName, out Material? material))
-        {
-            return material;
-        }
-
-        EnsureMaterialLookupCache(force: true);
-        if (TryResolveCachedMaterial(materialName, normalizedName, out material))
-        {
-            return material;
-        }
-
-        MaterialLookupMissCache.Add(normalizedName);
-        return null;
-    }
-
-    private static bool TryResolveCachedMaterial(string materialName, string normalizedName, out Material? material)
-    {
-        if (MaterialLookupCache.TryGetValue(materialName, out Material exactMaterial) && (object?)exactMaterial != null)
-        {
-            material = exactMaterial;
-            return true;
-        }
-
-        if (MaterialLookupCache.TryGetValue(normalizedName, out Material normalizedMaterial) && (object?)normalizedMaterial != null)
-        {
-            material = normalizedMaterial;
-            return true;
-        }
-
-        material = null;
-        return false;
-    }
-
-    private static void EnsureMaterialLookupCache(bool force)
-    {
-        if (_materialLookupCacheBuilt && !force)
-        {
-            return;
-        }
-
-        MaterialLookupCache.Clear();
-        MaterialLookupMissCache.Clear();
-        foreach (Material material in Resources.FindObjectsOfTypeAll<Material>())
-        {
-            if ((object?)material == null || string.IsNullOrWhiteSpace(material.name))
-            {
-                continue;
-            }
-
-            if (!MaterialLookupCache.ContainsKey(material.name))
-            {
-                MaterialLookupCache[material.name] = material;
-            }
-
-            string normalizedName = NormalizeMaterialName(material.name);
-            if (normalizedName.Length > 0 && !MaterialLookupCache.ContainsKey(normalizedName))
-            {
-                MaterialLookupCache[normalizedName] = material;
-            }
-        }
-
-        _materialLookupCacheBuilt = true;
-    }
-
-    private static string NormalizeMaterialName(string name)
-    {
-        return (name ?? string.Empty)
-            .Replace(" (Instance)", string.Empty)
-            .Trim();
-    }
-
-    private static Sprite? RenderPieceIcon(GameObject sourcePrefab)
-    {
-        if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
-        {
-            return null;
-        }
-
-        GameObject? renderObject = null;
-        Camera? camera = null;
-        Light? light = null;
-        RenderTexture? renderTexture = null;
-        RenderTexture? previousActive = RenderTexture.active;
-
-        try
-        {
-            renderObject = SpawnIconRenderClone(sourcePrefab, out List<Renderer> renderers);
-            if ((object?)renderObject == null || renderers.Count == 0)
-            {
-                return null;
-            }
-
-            Bounds bounds = renderers[0].bounds;
-            foreach (Renderer renderer in renderers.Skip(1))
-            {
-                bounds.Encapsulate(renderer.bounds);
-            }
-
-            Vector3 renderSize = bounds.size;
-            renderObject.transform.position -= bounds.center;
-
-            camera = new GameObject("FeedLikeGrandma Feed Barrel Icon Camera", typeof(Camera)).GetComponent<Camera>();
-            camera.backgroundColor = Color.clear;
-            camera.clearFlags = CameraClearFlags.Color;
-            camera.fieldOfView = 0.5f;
-            camera.farClipPlane = 10000000f;
-            camera.cullingMask = 1 << IconLayer;
-            camera.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
-
-            light = new GameObject("FeedLikeGrandma Feed Barrel Icon Light", typeof(Light)).GetComponent<Light>();
-            light.transform.position = Vector3.zero;
-            light.transform.rotation = Quaternion.Euler(5f, 180f, 5f);
-            light.type = LightType.Directional;
-            light.cullingMask = 1 << IconLayer;
-            light.intensity = 1.3f;
-
-            float framedSize = Mathf.Max(renderSize.x, renderSize.y) + 0.1f;
-            float distance = framedSize / Mathf.Tan(camera.fieldOfView * ((float)Math.PI / 180f));
-            if (float.IsNaN(distance) || float.IsInfinity(distance) || distance <= 0f)
-            {
-                distance = Mathf.Max(renderSize.x, Mathf.Max(renderSize.y, renderSize.z)) + 1f;
-            }
-
-            camera.transform.position = new Vector3(0f, 0f, distance);
-
-            renderTexture = RenderTexture.GetTemporary(IconSize, IconSize, 24, RenderTextureFormat.ARGB32);
-            camera.targetTexture = renderTexture;
-            RenderTexture.active = renderTexture;
-            GL.Clear(clearDepth: true, clearColor: true, Color.clear);
-            camera.Render();
-
-            Texture2D texture = new(IconSize, IconSize, TextureFormat.RGBA32, mipChain: false)
-            {
-                name = $"{PrefabName}_Icon"
-            };
-            Rect rect = new(0f, 0f, IconSize, IconSize);
-            texture.ReadPixels(rect, 0, 0);
-            texture.Apply();
-
-            Sprite sprite = Sprite.Create(texture, rect, new Vector2(0.5f, 0.5f), 100f);
-            sprite.name = texture.name;
-            return sprite;
-        }
-        catch (Exception ex)
-        {
-            FeedLikeGrandmaPlugin.Log.LogWarning($"{PrefabName} icon render failed: {ex.Message}");
-            return null;
-        }
-        finally
-        {
-            RenderTexture.active = previousActive;
-            if ((object?)camera != null)
-            {
-                camera.targetTexture = null;
-                DestroyTemporaryObject(camera.gameObject);
-            }
-
-            if ((object?)light != null)
-            {
-                DestroyTemporaryObject(light.gameObject);
-            }
-
-            if (renderTexture != null)
-            {
-                RenderTexture.ReleaseTemporary(renderTexture);
-            }
-
-            if ((object?)renderObject != null)
-            {
-                DestroyTemporaryObject(renderObject);
-            }
-        }
-    }
-
-    private static GameObject? SpawnIconRenderClone(GameObject sourcePrefab, out List<Renderer> renderers)
-    {
-        renderers = new List<Renderer>();
-        GameObject? inactiveRoot = null;
-        try
-        {
-            inactiveRoot = new GameObject($"{PrefabName}_IconRoot");
-            inactiveRoot.SetActive(false);
-
-            GameObject renderObject = UnityEngine.Object.Instantiate(sourcePrefab, inactiveRoot.transform, worldPositionStays: false);
-            renderObject.name = $"{PrefabName}_IconRender";
-            StripIconRenderClone(renderObject);
-            renderObject.transform.SetParent(null, worldPositionStays: false);
-            UnityEngine.Object.DestroyImmediate(inactiveRoot);
-            inactiveRoot = null;
-
-            renderObject.transform.position = Vector3.zero;
-            renderObject.transform.rotation = Quaternion.Euler(23f, 51f, 25.8f);
-            SetLayerRecursive(renderObject, IconLayer);
-            renderObject.SetActive(true);
-
-            renderers = GetVisualRenderers(renderObject)
-                .Where(renderer => renderer.gameObject.activeInHierarchy)
-                .ToList();
-            if (renderers.Count == 0)
-            {
-                DestroyTemporaryObject(renderObject);
-                return null;
-            }
-
-            HashSet<Renderer> selected = new(renderers);
-            foreach (Renderer renderer in renderObject.GetComponentsInChildren<Renderer>(includeInactive: true))
-            {
-                if ((object?)renderer != null && !selected.Contains(renderer))
-                {
-                    renderer.enabled = false;
-                }
-            }
-
-            return renderObject;
-        }
-        catch
-        {
-            if ((object?)inactiveRoot != null)
-            {
-                UnityEngine.Object.DestroyImmediate(inactiveRoot);
-            }
-
-            throw;
-        }
-    }
-
-    private static void StripIconRenderClone(GameObject renderObject)
-    {
-        foreach (Transform transform in renderObject.GetComponentsInChildren<Transform>(includeInactive: true))
-        {
-            Component[] components = transform.GetComponents<Component>();
-            for (int index = components.Length - 1; index >= 0; index--)
-            {
-                Component component = components[index];
-                if (component == null ||
-                    component is Transform ||
-                    component is MeshFilter ||
-                    component is MeshRenderer ||
-                    component is SkinnedMeshRenderer)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    UnityEngine.Object.DestroyImmediate(component);
-                }
-                catch (Exception ex)
-                {
-                    FeedLikeGrandmaPlugin.Log.LogDebug($"Could not strip icon render component '{component.GetType().Name}' from '{renderObject.name}': {ex.Message}");
-                }
-            }
-        }
-    }
-
-    private static List<Renderer> GetVisualRenderers(GameObject prefab)
-    {
-        return prefab
-            .GetComponentsInChildren<Renderer>(includeInactive: true)
-            .Where(renderer => renderer != null && renderer.enabled && !renderer.GetType().Name.Equals("ParticleSystemRenderer", StringComparison.Ordinal))
-            .ToList();
-    }
-
-    private static void SetLayerRecursive(GameObject gameObject, int layer)
-    {
-        gameObject.layer = layer;
-        foreach (Transform child in gameObject.transform)
-        {
-            SetLayerRecursive(child.gameObject, layer);
-        }
-    }
-
-    private static void DestroyTemporaryObject(GameObject? gameObject)
-    {
-        if ((object?)gameObject == null)
-        {
-            return;
-        }
-
-        try
-        {
-            gameObject.SetActive(false);
-            UnityEngine.Object.DestroyImmediate(gameObject);
-        }
-        catch (Exception ex)
-        {
-            FeedLikeGrandmaPlugin.Log.LogDebug($"Could not immediately destroy icon render object '{gameObject.name}': {ex.Message}");
-            UnityEngine.Object.Destroy(gameObject);
-        }
-    }
-
     private static GameObject EnsurePrefabContainer()
     {
         if ((object?)_prefabContainer != null)
@@ -723,17 +416,5 @@ internal static class FeedBarrelSystem
         _prefabContainer.SetActive(false);
         UnityEngine.Object.DontDestroyOnLoad(_prefabContainer);
         return _prefabContainer;
-    }
-
-    private sealed class RendererMaterialSnapshot
-    {
-        public RendererMaterialSnapshot(Renderer renderer, Material[] materials)
-        {
-            Renderer = renderer;
-            Materials = materials;
-        }
-
-        public Renderer Renderer { get; }
-        public Material[] Materials { get; }
     }
 }

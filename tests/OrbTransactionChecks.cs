@@ -59,9 +59,11 @@ internal static class OrbTransactionChecks
             zdoIdType = preparedType.GetProperty("TargetId", AnyInstance).PropertyType;
             CheckEmptyOrbProtocol();
             CheckCompletedReleaseProof();
+            CheckSharedCooldown();
+            CheckEffectReplay(plugin);
             string runtime = Type.GetType("Mono.Runtime") == null ? ".NET Framework" : "Mono";
-            Console.WriteLine("Passed " + passed + " Orb persistence checks (" + runtime + " " + Environment.Version + ").");
-            Console.WriteLine("Scope: managed saved-state/journal, packet codec, and receipt proof contracts only; Unity, RPC transport, and multiplayer execution are not tested.");
+            Console.WriteLine("Passed " + passed + " Orb checks (" + runtime + " " + Environment.Version + ").");
+            Console.WriteLine("Scope: managed persistence, packets, receipts, shared cooldown and effect replay. No Unity, transport or multiplayer execution.");
             return 0;
         }
         catch (Exception exception)
@@ -69,6 +71,64 @@ internal static class OrbTransactionChecks
             Console.Error.WriteLine(exception);
             return 1;
         }
+    }
+
+    private static void CheckSharedCooldown()
+    {
+        var gate = Activator.CreateInstance(orbSystemType.GetNestedType("OrbUseGate", BindingFlags.NonPublic), true);
+        bool Allow(long peer, string tx, double time) =>
+            (bool)Invoke(gate, "AllowRequest", peer, tx, time);
+
+        Require(Allow(10, "capture", 1), "first action has no cooldown");
+        Invoke(gate, "Reserve", 10L, "capture", 1d);
+        Require(!Allow(10, "other-orb", 1.01), "second Orb cannot race an active reservation");
+        Require(Allow(11, "other-player", 1.01), "another player can use an Orb independently");
+        Invoke(gate, "Cancel", 10L, "capture");
+        Require(!Allow(10, "other-orb", 1.02), "refused concurrent request stays refused after cancellation");
+        Require(Allow(10, "failed-retry", 1.02), "cancelled preparation leaves no cooldown");
+        Invoke(gate, "Reserve", 10L, "failed-retry", 1.02);
+        Invoke(gate, "Cancel", 10L, "capture");
+        Require(!Allow(10, "late", 1.03), "old cancellation cannot unlock a newer action");
+        Invoke(gate, "Cancel", 10L, "failed-retry");
+        Invoke(gate, "Succeed", 10L, 2d);
+        Require(!Allow(10, "immediate", 2), "success blocks a new request in the same frame");
+        Require(Allow(11, "independent", 2.1), "one player's success does not delay another player");
+        Invoke(gate, "Succeed", 10L, 1.5d);
+        Require(!Allow(10, "release", 2.999), "a late older success cannot shorten the one-second cooldown");
+        Require(Allow(10, "fresh", 3), "a new action is allowed exactly one second after success");
+        Require(!Allow(10, "release", 3.05), "delayed copy of refused action cannot reserve an abandoned Orb");
+        Invoke(gate, "Reserve", 10L, "lost", 6d);
+        Require(!Allow(10, "still-pending", 35.99), "a pending request keeps its separate timeout");
+        Require(Allow(10, "replacement", 36), "lost response cannot permanently block unrelated Orbs");
+        Invoke(gate, "Succeed", 10L, 37d);
+        Invoke(gate, "Reject", 11L, "too-far", 37d);
+        Require(!Allow(11, "spam", 37.24), "a server refusal briefly limits new actions");
+        Require(Allow(12, "unaffected", 37.24), "another player's failure cannot delay a new user");
+        Require(Allow(11, "retry", 37.25), "repeated input does not extend the quarter-second retry delay");
+        Require(!Allow(11, "too-far", 37.26), "a delayed copy of the failed validation cannot start an action");
+        Require(!Allow(11, "spam", 37.27), "a rate-limited packet cannot start an action on replay");
+        Invoke(gate, "Reserve", 11L, "retry", 37.28);
+        Invoke(gate, "Cancel", 11L, "retry");
+        Invoke(gate, "Fail", 11L, 37.3);
+        Require(!Allow(11, "retry-too-soon", 37.4), "post-reservation failure also blocks rapid attempts");
+        Require(Allow(11, "fresh-attempt", 37.6), "a failure does not start the success cooldown");
+        Invoke(gate, "Fail", 11L, 37.7);
+        Invoke(gate, "Clear");
+        Require(Allow(11, "spam", 37.71), "session reset clears the retry delay and blocked attempts");
+        Require(Allow(10, "release", 37.71), "session reset clears both cooldown and prior refusals");
+    }
+
+    private static void CheckEffectReplay(Assembly plugin)
+    {
+        var accept = plugin.GetType("FeedLikeGrandma.TamingOrbEffects", true).GetMethod("Accept", AnyStatic);
+        long now = TimeSpan.TicksPerMinute;
+        Guid first = Guid.NewGuid();
+        bool Play(Guid id, long sent) => (bool)accept.Invoke(null, new object[] { id, sent, now });
+        Require(Play(first, now), "new confirmed effect accepted");
+        Require(Play(Guid.NewGuid(), now), "two players can have effects in the same tick");
+        Require(!Play(first, now), "duplicate effect ignored even after another player's effect");
+        Require(!Play(Guid.NewGuid(), now - 6 * TimeSpan.TicksPerSecond), "expired effect ignored");
+        Require(!Play(Guid.NewGuid(), now + 6 * TimeSpan.TicksPerSecond), "future effect ignored");
     }
 
     private static void CheckEmptyOrbProtocol()

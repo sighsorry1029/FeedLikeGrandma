@@ -1,0 +1,142 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+
+// Pair uses Valheim's CustomSocket protocol and two local processes. Only the
+// transport setup is test-specific. The game exchanges ServerHandshake,
+// ClientHandshake and PeerInfo and creates its own peers, RPCs and ZDOs.
+namespace ValheimGameTest;
+
+internal sealed class LocalPair
+{
+    private const string Ping = "VtmSmokePing";
+    private const string Pong = "VtmSmokePong";
+    private static readonly MethodInfo Attach = AccessTools.Method(typeof(ZNet), "Connect", new[] {typeof(ISocket)});
+    private static readonly MethodInfo Accept = AccessTools.Method(typeof(ZNet), "OnNewConnection", new[] {typeof(ZNetPeer)});
+    private readonly int port;
+    private readonly byte[] token;
+    private TcpListener listener;
+    private TcpClient outbound;
+    private ZNetPeer peer;
+    private bool acknowledged;
+
+    public LocalPair(int port, string key, Harmony harmony)
+    {
+        this.port = port;
+        token = new Guid(key).ToByteArray();
+        if (port < 1024 || port > 65535 || Attach == null || Accept == null)
+            throw new InvalidOperationException("CustomSocket setup unavailable");
+        harmony.Patch(AccessTools.Method(typeof(ZNet), "SendPeerInfo"),
+            transpiler:new HarmonyMethod(typeof(LocalPair), nameof(LocalFields)));
+        if (!SmokeHost.Server)
+            harmony.Patch(AccessTools.Method(typeof(ZNet), "ClientConnect"),
+                prefix:new HarmonyMethod(typeof(LocalPair), nameof(Join)));
+    }
+
+    // The client also prepares Steam-specific fields when using CustomSocket.
+    // Omit that unused tail and use a blank PlayFab display field. Keep the
+    // game's protocol version, world data and native peer validation.
+    private static IEnumerable<CodeInstruction> LocalFields(IEnumerable<CodeInstruction> instructions)
+    {
+        var body = instructions.ToList();
+        int id = body.FindIndex(i => i.operand is FieldInfo f && f.DeclaringType == typeof(PlayFabManager)
+            && f.Name == "PlayFabUniqueId");
+        int ticket = body.FindIndex(i => i.operand is MethodInfo m && m.DeclaringType == typeof(ZSteamMatchmaking)
+            && m.Name == "RequestSessionTicket");
+        int begin = body.FindLastIndex(i => i.operand is MethodInfo m && m.DeclaringType == typeof(ISocket)
+            && m.Name == "GetHostName");
+        int end = body.FindIndex(i => i.opcode == OpCodes.Ldstr && (string)i.operand == "PeerInfo") - 1;
+        if (id<1 || !(body[id-1].operand is MethodInfo getter) || getter.DeclaringType != typeof(PlayFabManager) ||
+            getter.Name!="get_instance" || begin<=id || begin>=ticket || ticket>=end ||
+            body[begin+1].opcode!=OpCodes.Pop || body[end].opcode!=OpCodes.Ldarg_1)
+            throw new InvalidProgramException("Unknown CustomSocket peer layout");
+        body[id-1] = new CodeInstruction(OpCodes.Ldstr, "");
+        body[id] = new CodeInstruction(OpCodes.Nop);
+        body.RemoveRange(begin+2,end-begin-2);
+        return body;
+    }
+
+    private static void CheckPeer(TcpClient client, byte[] secret, bool clientSide)
+    {
+        if (!IPAddress.Loopback.Equals(((IPEndPoint)client.Client.RemoteEndPoint).Address))
+            throw new IOException("Loopback required");
+        client.NoDelay = true;
+        client.ReceiveTimeout = 5000;
+        var stream = client.GetStream();
+        if (clientSide) stream.Write(secret, 0, secret.Length);
+        var received = new byte[secret.Length];
+        for (var offset = 0; offset < received.Length;)
+        {
+            int n = stream.Read(received, offset, received.Length - offset);
+            if (n == 0) throw new EndOfStreamException();
+            offset += n;
+        }
+        if (!secret.SequenceEqual(received)) throw new IOException("Different test run");
+        if (!clientSide) stream.Write(secret, 0, secret.Length);
+        client.ReceiveTimeout = 0;
+    }
+
+    public void Listen()
+    {
+        listener = new TcpListener(IPAddress.Loopback, port) {ExclusiveAddressUse = true};
+        listener.Start(1);
+        SmokeHost.Log("LOOPBACK " + listener.LocalEndpoint);
+    }
+
+    public bool Poll()
+    {
+        if (listener != null && listener.Pending())
+        {
+            var client = listener.AcceptTcpClient();
+            listener.Stop();
+            listener = null;
+            CheckPeer(client, token, false);
+            peer = new ZNetPeer(new ZSocket2(client), false);
+            peer.m_rpc.Register<string>(Ping, OnPing);
+            Accept.Invoke(ZNet.instance, new object[] {peer});
+        }
+        return peer != null && peer.IsReady() && peer.m_socket.IsConnected();
+    }
+
+    private static bool Join(ZNet __instance)
+    {
+        var pair = SmokeHost.Pair;
+        var socket = ZSocket2.CreateSocket();
+        socket.Connect(IPAddress.Loopback, pair.port);
+        CheckPeer(socket, pair.token, true);
+        pair.outbound = socket;
+        pair.peer = (ZNetPeer)Attach.Invoke(__instance, new object[] {new ZSocket2(socket)});
+        return false;
+    }
+
+    public void CloseClient() => outbound.Client.Shutdown(SocketShutdown.Send);
+
+    private string WorldId => ZNet.instance.GetWorldUID().ToString("X16");
+    public bool Confirmed => acknowledged;
+    private void OnPing(ZRpc rpc, string id)
+    {
+        if (peer.IsReady() && id == WorldId)
+        {
+            rpc.Invoke(Pong, id);
+            SmokeHost.Log($"RPC ping world={id} client={peer.m_uid}");
+            acknowledged = true;
+        }
+    }
+    public void RequestConfirmation()
+    {
+        if (peer == null || !peer.IsReady() || peer != ZNet.instance.GetServerPeer())
+            throw new IOException("Server peer is not ready");
+        peer.m_rpc.Register<string>(Pong, (rpc, id) => {
+            if (id != WorldId) return;
+            acknowledged = true;
+            SmokeHost.Log($"RPC pong world={id} server={peer.m_uid}");
+        });
+        peer.m_rpc.Invoke(Ping, WorldId);
+    }
+}

@@ -26,6 +26,7 @@ internal static class OrbZNetDestroyPatch
         if (ZNet.instance == __instance)
         {
             TamingOrbSystem.EndNetworkSession();
+            FeedBarrelDisplay.ClearTemplates();
             FeedCuisineCompatibility.EndNetworkSession();
         }
     }

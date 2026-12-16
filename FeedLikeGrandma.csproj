@@ -97,6 +97,9 @@
         <Reference Include="UnityEngine.AssetBundleModule">
             <HintPath>$(CorlibPath)\UnityEngine.AssetBundleModule.dll</HintPath>
         </Reference>
+        <Reference Include="UnityEngine.AudioModule">
+            <HintPath>$(CorlibPath)\UnityEngine.AudioModule.dll</HintPath>
+        </Reference>
         <Reference Include="UnityEngine.CoreModule">
             <HintPath>$(CorlibPath)\UnityEngine.CoreModule.dll</HintPath>
         </Reference>
@@ -134,6 +137,7 @@
         <Compile Include="FeedEpicLootStackCompatibility.cs"/>
         <Compile Include="FeedItemDataStackCompatibility.cs"/>
         <Compile Include="FeedBarrelSystem.cs"/>
+        <Compile Include="FeedBarrelDisplay.cs"/>
         <Compile Include="FeedBetterRidingCompatibility.cs"/>
         <Compile Include="FeedConfig.cs"/>
         <Compile Include="FeedCreatureModifierCompatibility.cs"/>
@@ -156,8 +160,11 @@
         <Compile Include="LocalizationManager.cs"/>
         <Compile Include="Plugin.cs"/>
         <Compile Include="TamingOrbIconSystem.cs"/>
+        <Compile Include="TamingOrbDropVisual.cs"/>
+        <Compile Include="OrbMiniature.cs"/>
         <Compile Include="RenderIconCache.cs"/>
         <Compile Include="TamingOrbNetworkSystem.cs"/>
+        <Compile Include="TamingOrbEffects.cs"/>
         <Compile Include="TamingOrbRecovery.cs"/>
         <Compile Include="TamingOrbDiagnostics.cs"/>
         <Compile Include="OrbDiagnostics\OrbDiagnosticsController.cs"/>
@@ -183,6 +190,15 @@
         <Content Include="Thunderstore\manifest.json"/>
         <EmbeddedResource Include="translations\English.yml"/>
         <EmbeddedResource Include="translations\Korean.yml"/>
+        <EmbeddedResource Include="assets\flg_orb_fx">
+            <LogicalName>FeedLikeGrandma.OrbEffects</LogicalName>
+        </EmbeddedResource>
+        <EmbeddedResource Include="assets\flg_chitin_orb">
+            <LogicalName>FeedLikeGrandma.ChitinOrb</LogicalName>
+        </EmbeddedResource>
+        <EmbeddedResource Include="assets\flg_elder_barrel">
+            <LogicalName>FeedLikeGrandma.ElderBarrel</LogicalName>
+        </EmbeddedResource>
         <Content Include="UpdateManifest.ps1"/>
     </ItemGroup>
     <ItemGroup>

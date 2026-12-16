@@ -54,7 +54,9 @@ Offspring such as cubs and calves also inherit consume items from their grown pr
 
 ## Hover information
 
-Looking at a supported creature displays the progress that matters for its current state:
+Creature progress and food icons use the same interaction range as hand feeding, petting and renaming (3.5 metres by default).
+
+The information depends on the creature's current state.
 
 - `Tame: current/total`
 - `Growth: current/total`
@@ -196,7 +198,9 @@ Supported ItemDataManager copies can also participate in EpicLoot ground stackin
 
 With the coordinated FineDining update installed, FineDining owns both the ItemDataManager merge and its own expiry/freshness composition; FeedLikeGrandma only filters protected barrel drops. Without FineDining, FeedLikeGrandma owns the ItemDataManager merge. Older FineDining builds that do not declare this shared contract still refuse the combined EpicLoot/ItemDataManager route; update both mods together. Install the same coordinated DLLs on the host/server and clients, then restart. Provider discovery uses active ground-stack or inventory patches, including the inventory patches that remain if a compatibility plugin removed an original ground-stack patch. It does not initialize every bundled manager just because its DLL is present.
 
-The Feed Barrel appears in the Hammer's Misc category. Its recipe, material, columns, and rows are configurable. The default inventory is 6 by 2 and the default material uses `ectoplasm_mat`.
+The Feed Barrel appears in the Hammer's Misc category. Its recipe, material, columns, and rows are configurable. The default inventory is 6 by 2. Choose **Ectoplasm** for glowing knots in the bark (default) or **Default** for plain wood.
+
+The flat trough shows up to 12 stacks in inventory order, four across and three deep. Each model represents one stack. Empty slots are skipped and the display does not limit storage. Some modded items lack a suitable static model. Open the barrel to see all items and exact counts.
 
 Default recipe:
 
@@ -214,8 +218,16 @@ The reusable Taming Orb stores one tamed creature for travel.
 
 1. Craft an empty Taming Orb.
 2. Use it on a living, tamed creature within 5 meters.
-3. Keep the orb in your inventory during the 4.5-second capture effect.
-4. Put the filled orb on the hotbar and use it to release the creature.
+3. Keep the orb in your inventory until the server confirms the capture.
+4. Aim at a surface within 5 metres and use the filled orb from your hotbar to release the creature.
+
+You see and hear the orb as soon as you start a valid capture or release. Green sparks draw inward on capture and spread outward on release. The server can still deny a request. Nearby players see and hear the effect once the server confirms success.
+
+Dropped orbs float between two rotating chitin rings. Up close, a filled orb shows a miniature of its creature, or a portrait if the model cannot be displayed.
+
+Once the server confirms a capture or release, all your Orbs share a **fixed 1-second cooldown**. Other players can use their Orbs independently.
+
+Wait for the current action to finish before using another Orb. If a new action fails server validation, wait a quarter of a second before trying again. Repeated clicks do not extend this delay. You can still check a pending Orb, and the game retries unanswered requests automatically.
 
 Release aims at the surface under the crosshair up to 5 meters away and spawns the creature 1 meter above that point. If no surface is hit, it uses a close aim-based fallback in front of the player.
 

@@ -13,14 +13,16 @@ internal static partial class TamingOrbSystem
 {
     private const int IconRenderLayer = 31;
     private const int CreatureIconSize = 128;
-    private const float CreatureIconOverlayScale = 0.78f;
+    private const float CreatureIconOverlayScale = 0.70f;
     private const int CreatureIconBorderClearPixels = 2;
-    private const string IconCacheRevision = "raw-v4-composite78-border2";
+    // Store the transparent creature only. Old composited files have a different key.
+    private const string IconCacheRevision = "raw-v6-creature128";
     private const string IconCacheMagic = "FLGICON";
     private const int IconCacheFormatVersion = 2;
 
     private static readonly Quaternion CreatureIconRotation = Quaternion.Euler(23f, 51f, 25.8f);
     private static readonly Dictionary<ItemDrop.ItemData.SharedData, Dictionary<string, int>> CreatureIconVariants = new(new SharedDataReferenceComparer());
+    private static readonly Dictionary<string, Sprite> CreaturePortraits = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> CreatureIconFailures = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<Type, List<Type>> IconComponentDependencies = new();
 
@@ -64,8 +66,8 @@ internal static partial class TamingOrbSystem
 
     private static void ShutdownIconPipeline()
     {
+        ClearCreatureVisuals();
         CreatureIconVariants.Clear();
-        CreatureIconFailures.Clear();
         IconComponentDependencies.Clear();
         if (_iconCamera != null)
         {
@@ -80,20 +82,27 @@ internal static partial class TamingOrbSystem
         }
     }
 
+    private static void ClearCreatureVisuals()
+    {
+        OrbMiniature.Clear();
+        foreach (Sprite portrait in CreaturePortraits.Values)
+        {
+            if (!portrait) continue;
+            UnityEngine.Object.Destroy(portrait.texture);
+            UnityEngine.Object.Destroy(portrait);
+        }
+        CreaturePortraits.Clear();
+        CreatureIconFailures.Clear();
+    }
+
     private static void ResetIconFailures()
     {
         CreatureIconFailures.Clear();
     }
 
-    private static void ResetIconVariants(ItemDrop.ItemData.SharedData shared)
-    {
-        CreatureIconVariants.Remove(shared);
-    }
-
     private static int GetIconVariantForPayload(ItemDrop.ItemData item, CapturedTamePayload payload)
     {
-        if ((object?)item == null ||
-            (object?)item.m_shared == null ||
+        if (Headless || (object?)item == null || (object?)item.m_shared == null ||
             payload == null ||
             string.IsNullOrWhiteSpace(payload.Prefab))
         {
@@ -118,55 +127,59 @@ internal static partial class TamingOrbSystem
         }
 
         variants.Remove(creaturePrefabName);
-        if (CreatureIconFailures.Contains(creaturePrefabName))
+        Sprite? portrait = GetCreaturePortrait(creaturePrefabName);
+        if (!portrait) return 0;
+        Sprite? creatureIcon = CreateCompositeTamingOrbIcon(portrait);
+        if (!creatureIcon) return 0;
+
+        int variant = AppendInternalIconVariant(shared, creatureIcon!);
+        variants[creaturePrefabName] = variant;
+        return variant;
+    }
+
+    // One render per prefab on a cache miss, shared by the HUD and all ground drops.
+    internal static Sprite? GetCreaturePortrait(string creaturePrefabName)
+    {
+        if (CreaturePortraits.TryGetValue(creaturePrefabName, out Sprite cached) && cached && cached.texture)
+            return cached;
+        if (ZNetScene.instance == null || CreatureIconFailures.Contains(creaturePrefabName))
         {
-            return 0;
+            return null;
         }
 
-        GameObject? creaturePrefab = ZNetScene.instance == null ? null : ZNetScene.instance.GetPrefab(creaturePrefabName);
-        if ((object?)creaturePrefab == null)
+        GameObject? creaturePrefab = ZNetScene.instance.GetPrefab(creaturePrefabName);
+        if (!creaturePrefab || !creaturePrefab!.GetComponent<Character>())
         {
             CreatureIconFailures.Add(creaturePrefabName);
-            return 0;
+            return null;
         }
 
         string? cachePath = GetCreatureIconCachePath(creaturePrefab);
-        Sprite? creatureIcon = TryLoadCreatureIconFromCache(creaturePrefabName, cachePath);
-        if ((object?)creatureIcon == null)
+        Sprite? portrait = TryLoadCreatureIconFromCache(creaturePrefabName, cachePath);
+        if (!portrait)
         {
-            Sprite? renderedCreatureIcon = CreateCreatureIcon(creaturePrefab);
-            try
+            portrait = CreateCreatureIcon(creaturePrefab);
+            if (!portrait)
             {
-                creatureIcon = CreateCompositeTamingOrbIcon(renderedCreatureIcon);
+                CreatureIconFailures.Add(creaturePrefabName);
+                return null;
             }
-            finally
-            {
-                if ((object?)renderedCreatureIcon != null)
-                {
-                    Texture2D renderedTexture = renderedCreatureIcon.texture;
-                    UnityEngine.Object.Destroy(renderedCreatureIcon);
-                    if ((object?)renderedTexture != null)
-                    {
-                        UnityEngine.Object.Destroy(renderedTexture);
-                    }
-                }
-            }
-
-            if ((object?)creatureIcon != null)
-            {
-                TrySaveCreatureIconToCache(creaturePrefabName, cachePath, creatureIcon);
-            }
+            TrySaveCreatureIconToCache(creaturePrefabName, cachePath, portrait!);
         }
 
-        if ((object?)creatureIcon == null)
-        {
-            CreatureIconFailures.Add(creaturePrefabName);
-            return 0;
-        }
+        CreaturePortraits[creaturePrefabName] = portrait!;
+        return portrait;
+    }
 
-        int variant = AppendInternalIconVariant(shared, creatureIcon);
-        variants[creaturePrefabName] = variant;
-        return variant;
+    internal static GameObject? GetDroppedOrbCreature(ZDO zdo)
+    {
+        // A remote drop can receive its item after Awake. Read a private snapshot
+        // instead of forcing Load/SetQuality on the live item or changing its variant.
+        ItemDrop.ItemData snapshot = new();
+        ItemDrop.LoadFromZDO(snapshot, zdo);
+        if (!TryReadPayload(snapshot, out CapturedTamePayload? payload, logWarnings: false)) return null;
+        var creature = ZNetScene.instance.GetPrefab(payload!.Prefab);
+        return creature && creature.GetComponent<Character>() ? creature : null;
     }
 
     private static Dictionary<string, int> GetCreatureIconVariants(ItemDrop.ItemData.SharedData shared)
@@ -204,21 +217,11 @@ internal static partial class TamingOrbSystem
         return variant;
     }
 
-    private static Sprite? _hashedOrb;
-    private static string _orbHash = "";
-
     private static string? GetCreatureIconCachePath(GameObject prefab)
     {
         try
         {
-            // The tinted orb is generated once and shared by all composite variants.
-            if (!ReferenceEquals(_hashedOrb, _icon))
-            {
-                using var sha = SHA256.Create();
-                _orbHash = _icon == null ? "" : BitConverter.ToString(sha.ComputeHash(_icon.texture.GetRawTextureData()));
-                _hashedOrb = _icon;
-            }
-            string key = RenderIconCache.Key(prefab, prefab.name, IconCacheRevision + _orbHash);
+            string key = RenderIconCache.Key(prefab, prefab.name, IconCacheRevision);
             return Path.Combine(RenderIconCache.DirectoryPath(), key + ".flgicon");
         }
         catch (Exception ex)
@@ -666,39 +669,6 @@ internal static partial class TamingOrbSystem
         }
     }
 
-    private static Sprite? CreateTintedIcon(Sprite? source, Color tint)
-    {
-        if ((object?)source == null || (object?)source.texture == null)
-        {
-            return source;
-        }
-
-        Texture2D? texture = DuplicateSpriteTexture(source);
-        if ((object?)texture == null)
-        {
-            return source;
-        }
-
-        Color[] pixels = texture.GetPixels();
-        for (int i = 0; i < pixels.Length; i++)
-        {
-            Color pixel = pixels[i];
-            if (pixel.a > 0.01f)
-            {
-                pixels[i] = new Color(
-                    Mathf.Lerp(pixel.r, tint.r, 0.45f),
-                    Mathf.Lerp(pixel.g, tint.g, 0.45f),
-                    Mathf.Lerp(pixel.b, tint.b, 0.45f),
-                    pixel.a);
-            }
-        }
-
-        texture.SetPixels(pixels);
-        texture.Apply();
-        texture.name = "FLG_TamingOrb_Icon";
-        return Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0.5f), source.pixelsPerUnit);
-    }
-
     private static Sprite? CreateCompositeTamingOrbIcon(Sprite? creatureIcon)
     {
         if ((object?)creatureIcon == null || (object?)creatureIcon.texture == null)
@@ -706,11 +676,9 @@ internal static partial class TamingOrbSystem
             return null;
         }
 
-        Texture2D baseTexture = CreateReadableIconTexture(_icon, CreatureIconSize, CreatureIconSize);
         int overlaySize = Mathf.Clamp(Mathf.RoundToInt(CreatureIconSize * CreatureIconOverlayScale), 1, CreatureIconSize);
-        Texture2D creatureTexture = CreateReadableIconTexture(creatureIcon, overlaySize, overlaySize);
-        Color32[] basePixels = baseTexture.GetPixels32();
-        Color32[] creaturePixels = creatureTexture.GetPixels32();
+        Color32[] basePixels = ReadIconPixels(_icon, CreatureIconSize);
+        Color32[] creaturePixels = ReadIconPixels(creatureIcon, overlaySize);
         ClearIconTextureBorder(creaturePixels, overlaySize, overlaySize, CreatureIconBorderClearPixels);
         int offset = (CreatureIconSize - overlaySize) / 2;
         for (int y = 0; y < overlaySize; y++)
@@ -725,10 +693,14 @@ internal static partial class TamingOrbSystem
             }
         }
 
+        Texture2D baseTexture = new(CreatureIconSize, CreatureIconSize, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp,
+            name = "FLG_TamingOrb_Creature_Icon"
+        };
         baseTexture.SetPixels32(basePixels);
         baseTexture.Apply();
-        baseTexture.name = "FLG_TamingOrb_Creature_Icon";
-        UnityEngine.Object.Destroy(creatureTexture);
         return Sprite.Create(baseTexture, new Rect(0f, 0f, baseTexture.width, baseTexture.height), new Vector2(0.5f, 0.5f));
     }
 
@@ -759,42 +731,43 @@ internal static partial class TamingOrbSystem
         }
     }
 
-    private static Texture2D CreateReadableIconTexture(Sprite? source, int width, int height)
+    private static Color32[] ReadIconPixels(Sprite? source, int size)
     {
-        Texture2D texture = new(width, height, TextureFormat.RGBA32, false)
-        {
-            filterMode = FilterMode.Bilinear,
-            wrapMode = TextureWrapMode.Clamp
-        };
-
         if ((object?)source == null || (object?)source.texture == null)
         {
-            return texture;
+            return new Color32[size * size];
         }
+
+        // The standalone orb is already readable. A tight sprite's fractional textureRect
+        // can leave an uninitialized last row and column when copied via ReadPixels.
+        Texture2D original = source.texture;
+        if (original.isReadable && original.width == size && original.height == size &&
+            source.rect == new Rect(0, 0, size, size))
+            return original.GetPixels32();
 
         Texture2D? sourceTexture = DuplicateSpriteTexture(source);
         if ((object?)sourceTexture == null)
         {
-            return texture;
+            return new Color32[size * size];
         }
 
         RenderTexture? active = RenderTexture.active;
-        RenderTexture temporary = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+        RenderTexture temporary = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+        Texture2D texture = new(size, size, TextureFormat.RGBA32, false);
         try
         {
             Graphics.Blit(sourceTexture, temporary);
             RenderTexture.active = temporary;
-            texture.ReadPixels(new Rect(0f, 0f, width, height), 0, 0);
-            texture.Apply();
+            texture.ReadPixels(new Rect(0f, 0f, size, size), 0, 0);
+            return texture.GetPixels32();
         }
         finally
         {
             RenderTexture.active = active;
             RenderTexture.ReleaseTemporary(temporary);
+            UnityEngine.Object.Destroy(texture);
             UnityEngine.Object.Destroy(sourceTexture);
         }
-
-        return texture;
     }
 
     private static Color32 AlphaBlend(Color32 destination, Color32 source)

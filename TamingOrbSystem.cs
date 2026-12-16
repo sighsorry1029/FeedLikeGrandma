@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 
@@ -15,27 +16,15 @@ internal static partial class TamingOrbSystem
     private const string CreatureManagerStateKey = "flg.tame.creaturemanager";
     private const int PayloadVersion = 4;
     private const int LegacyPayloadVersion = 3;
-    private const string DefaultSourcePrefabName = "DragonTear";
     private const string CllcEffectKey = "CL&LC effect";
     private const string OdinHorseHaveArmorKey = "HaveArmor";
-    private const string ActionEffectPrefab = "fx_summon_start";
-    private const float ActionDelay = 4.5f;
     private const float CaptureRange = 5f;
     private const float ReleaseAimRange = 5f;
     private const float ReleaseFallbackAimDistance = 1f;
     private const float ReleaseUpOffset = 1f;
-    private static readonly Color TamingOrbGreen = new(0.18f, 0.72f, 0.28f, 1f);
     private static readonly HashSet<ItemDrop.ItemData.SharedData> NonTamingOrbSharedData = new();
     private static readonly int OdinHorseHaveArmorHash = OdinHorseHaveArmorKey.GetStableHashCode();
     private static readonly int OdinHorseSetArmorRpcHash = "SetArmor".GetStableHashCode();
-    private static readonly int ColorProperty = Shader.PropertyToID("_Color");
-    private static readonly int TintColorProperty = Shader.PropertyToID("_TintColor");
-    private static readonly int EmissionColorProperty = Shader.PropertyToID("_EmissionColor");
-    private static readonly int ModeProperty = Shader.PropertyToID("_Mode");
-    private static readonly int SrcBlendProperty = Shader.PropertyToID("_SrcBlend");
-    private static readonly int DstBlendProperty = Shader.PropertyToID("_DstBlend");
-    private static readonly int ZWriteProperty = Shader.PropertyToID("_ZWrite");
-
     private static readonly int ReleaseRaycastMask = LayerMask.GetMask(
         "Default",
         "static_solid",
@@ -105,7 +94,7 @@ internal static partial class TamingOrbSystem
 
     private static GameObject? RegisterPersistentPrefabCore(ObjectDB objectDb)
     {
-        GameObject? prefab = EnsurePrefab(objectDb);
+        GameObject? prefab = EnsurePrefab();
         if ((object?)prefab == null)
         {
             return null;
@@ -132,7 +121,7 @@ internal static partial class TamingOrbSystem
             return true;
         }
 
-        if (TryHandlePendingOrb(player, item)) return true;
+        if (TryHandlePendingOrb(player, item) || IsOrbUseBlockedLocally(player)) return true;
 
         if (!IsEnabled())
         {
@@ -164,7 +153,7 @@ internal static partial class TamingOrbSystem
             return false;
         }
 
-        if (TryHandlePendingOrb(player, item)) return true;
+        if (TryHandlePendingOrb(player, item) || IsOrbUseBlockedLocally(player)) return true;
 
         if (!IsEnabled())
         {
@@ -179,7 +168,9 @@ internal static partial class TamingOrbSystem
         }
 
         GameObject? hoverObject = player.GetHoverObject();
-        Character? character = hoverObject == null ? null : hoverObject.GetComponentInParent<Character>();
+        // GetHoverCreature retains the first visible creature beyond normal
+        // interaction distance. TryCapture still enforces the 5 m limit.
+        Character? character = hoverObject ? hoverObject.GetComponentInParent<Character>() : player.GetHoverCreature();
         if (character == null)
         {
             FeedLocalization.Message(player, "$flg_taming_orb_use_on_tamed");
@@ -187,6 +178,24 @@ internal static partial class TamingOrbSystem
         }
 
         TryCapture(player, character, item);
+        return true;
+    }
+
+    private static bool IsOrbUseBlockedLocally(Player player)
+    {
+        if (ZRoutedRpc.instance == null) return false;
+        long peer = ZRoutedRpc.instance.PeerId();
+        double now = Time.realtimeSinceStartupAsDouble;
+        if (!OrbUses.CanStart(peer, now))
+        {
+            player.Message(MessageHud.MessageType.Center, OrbBlockMessage(peer, now));
+            return true;
+        }
+        // A second hotbar slot can be used before the first approval reaches a remote player.
+        float cutoff = Time.realtimeSinceStartup - OrbPrepareTimeoutSeconds;
+        if (!ClientCaptureTransactions.Values.Any(tx => tx.StartedRealtime > cutoff) &&
+            !ClientReleaseTransactions.Values.Any(tx => tx.StartedRealtime > cutoff)) return false;
+        FeedLocalization.Message(player, "$flg_taming_orb_pending");
         return true;
     }
 
@@ -277,13 +286,7 @@ internal static partial class TamingOrbSystem
             return false;
         }
 
-        PlayActionEffect(character.GetCenterPoint(), ((Component)character).transform.rotation);
-        FeedLocalization.Message(player, "$flg_taming_orb_capturing", character.GetHoverName());
-        if (BeginNetworkCapture(player, item, nview.GetZDO().m_uid, creaturePrefabName, ActionDelay))
-        {
-            return true;
-        }
-        return false;
+        return BeginNetworkCapture(player, item, nview.GetZDO().m_uid, creaturePrefabName);
     }
 
     private static CaptureEligibility GetCaptureEligibility(Character? character, ZNetView? nview)
@@ -344,38 +347,12 @@ internal static partial class TamingOrbSystem
             out string? storedCreatureManagerState)
             ? storedCreatureManagerState
             : string.Empty;
-        PlayActionEffect(spawnPosition, spawnRotation);
-        FeedLocalization.Message(player, "$flg_taming_orb_releasing", GetPayloadDisplayName(payload));
-        if (BeginNetworkRelease(
-            player,
-            item,
-            payload,
-            creatureManagerState,
-            creaturePrefab,
-            spawnPosition,
-            spawnRotation,
-            ActionDelay))
-        {
-            return true;
-        }
-        return false;
+        return BeginNetworkRelease(player, item, payload, creatureManagerState, creaturePrefab, spawnPosition, spawnRotation);
     }
 
     private static bool IsEnabled()
     {
         return !string.IsNullOrWhiteSpace(FeedLikeGrandmaPlugin.TamingOrbRecipe.Value);
-    }
-
-    private static void PlayActionEffect(Vector3 position, Quaternion rotation)
-    {
-        GameObject? effectPrefab = ZNetScene.instance == null ? null : ZNetScene.instance.GetPrefab(ActionEffectPrefab);
-        if ((object?)effectPrefab == null)
-        {
-            FeedLikeGrandmaPlugin.Log.LogWarning($"{PrefabName} effect prefab '{ActionEffectPrefab}' was not found.");
-            return;
-        }
-
-        UnityEngine.Object.Instantiate(effectPrefab, position, rotation);
     }
 
     private static CapturedTamePayload CapturePayload(Character character, Tameable? tameable, ZNetView nview, string creaturePrefabName)
@@ -651,41 +628,57 @@ internal static partial class TamingOrbSystem
         return payload.Prefab;
     }
 
-    private static GameObject? EnsurePrefab(ObjectDB objectDb)
+    private static bool Headless => SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null ||
+                                    (ZNet.instance && ZNet.instance.IsDedicated());
+
+    private static GameObject? EnsurePrefab()
     {
-        if ((object?)_prefab != null)
-        {
-            return _prefab;
-        }
+        if (_prefab) return _prefab;
 
-        GameObject? source = FindSpawnableItemPrefab(objectDb, DefaultSourcePrefabName);
-        if ((object?)source == null)
+        AssetBundle? bundle = null;
+        GameObject? prefab = null;
+        try
         {
-            FeedLikeGrandmaPlugin.Log.LogDebug($"Could not create {PrefabName} yet: source item '{DefaultSourcePrefabName}' was not found.");
+            using Stream stream = typeof(TamingOrbSystem).Assembly.GetManifestResourceStream("FeedLikeGrandma.ChitinOrb")
+                ?? throw new InvalidDataException("Missing Taming Orb bundle.");
+            using MemoryStream data = new();
+            stream.CopyTo(data);
+            bundle = AssetBundle.LoadFromMemory(data.ToArray());
+            if (!bundle) throw new InvalidDataException("Invalid Taming Orb bundle.");
+
+            bool visuals = !Headless;
+            GameObject source = bundle!.LoadAsset<GameObject>(visuals ? "orb" : "body");
+            Sprite icon = bundle.LoadAsset<Sprite>("icon");
+            if (!source || !source.GetComponent<Rigidbody>() || !source.GetComponentInChildren<SphereCollider>(true) ||
+                !icon || !icon.texture || !icon.texture.isReadable ||
+                icon.texture.width != CreatureIconSize || icon.texture.height != CreatureIconSize)
+                throw new InvalidDataException("Incomplete Taming Orb prefab or icon.");
+
+            // Add the game's behaviours only while inactive. ZNetView.Awake must not
+            // run until the scene spawns the drop, and must precede ZSyncTransform.
+            prefab = UnityEngine.Object.Instantiate(source, EnsurePrefabContainer().transform);
+            prefab.name = PrefabName;
+            prefab.AddComponent<ZNetView>().m_persistent = true;
+            prefab.AddComponent<ZSyncTransform>();
+            var itemDrop = prefab.AddComponent<ItemDrop>();
+            prefab.AddComponent<Floating>().m_waterLevelOffset = .6f;
+            ConfigureItemData(itemDrop, icon);
+            if (visuals)
+                TamingOrbDropVisual.Install(prefab, bundle.LoadAsset<Material>("filled"), bundle.LoadAsset<Material>("spirit"));
+
+            _prefab = prefab;
+            return prefab;
+        }
+        catch (Exception ex)
+        {
+            if (prefab) UnityEngine.Object.Destroy(prefab);
+            FeedLikeGrandmaPlugin.Log.LogError($"Failed to load {PrefabName}: {ex}");
             return null;
         }
-
-        if (!HasSpawnableItemShape(source))
+        finally
         {
-            FeedLikeGrandmaPlugin.Log.LogDebug($"Could not create {PrefabName} yet: source item '{DefaultSourcePrefabName}' is not a complete spawnable item prefab.");
-            return null;
+            if (bundle) bundle!.Unload(false);
         }
-
-        GameObject prefab = UnityEngine.Object.Instantiate(source, EnsurePrefabContainer().transform);
-        prefab.name = PrefabName;
-
-        ItemDrop? itemDrop = prefab.GetComponent<ItemDrop>();
-        if ((object?)itemDrop == null)
-        {
-            FeedLikeGrandmaPlugin.Log.LogWarning($"Could not create {PrefabName}: source item has no ItemDrop component.");
-            UnityEngine.Object.Destroy(prefab);
-            return null;
-        }
-
-        ConfigureItemData(itemDrop);
-        ConfigureVisual(prefab, itemDrop);
-        _prefab = prefab;
-        return _prefab;
     }
 
     private static GameObject EnsurePrefabContainer()
@@ -701,40 +694,38 @@ internal static partial class TamingOrbSystem
         return _prefabContainer;
     }
 
-    private static void ConfigureItemData(ItemDrop itemDrop)
+    private static void ConfigureItemData(ItemDrop itemDrop, Sprite icon)
     {
-        ItemDrop.ItemData.SharedData shared = itemDrop.m_itemData.m_shared;
-        shared.m_name = FeedLocalization.TamingOrbNameToken;
-        shared.m_description = FeedLocalization.TamingOrbDescriptionToken;
-        shared.m_maxStackSize = 1;
-        shared.m_weight = 1f;
-        shared.m_itemType = ItemDrop.ItemData.ItemType.Misc;
-        shared.m_attachOverride = ItemDrop.ItemData.ItemType.None;
-        shared.m_useDurability = false;
-        shared.m_maxDurability = 0f;
-        shared.m_canBeReparied = false;
-        shared.m_destroyBroken = false;
-
-        Sprite? sourceIcon = shared.m_icons is { Length: > 0 } ? shared.m_icons[0] : null;
-        _icon ??= CreateTintedIcon(sourceIcon, TamingOrbGreen);
-        if ((object?)_icon != null)
+        _icon = icon;
+        itemDrop.m_itemData.m_dropPrefab = itemDrop.gameObject;
+        itemDrop.m_itemData.m_worldLevel = 0;
+        itemDrop.m_itemData.m_variant = 0;
+        var shared = new ItemDrop.ItemData.SharedData
         {
-            shared.m_icons = new[] { _icon };
-        }
-
-        ResetIconVariants(shared);
-        shared.m_variants = 1;
-        itemDrop.m_itemData.m_variant = 0;
+            m_name = FeedLocalization.TamingOrbNameToken,
+            m_description = FeedLocalization.TamingOrbDescriptionToken,
+            m_icons = new[] { icon },
+            m_maxStackSize = 1,
+            m_weight = 1f,
+            m_itemType = ItemDrop.ItemData.ItemType.Misc,
+            m_attachOverride = ItemDrop.ItemData.ItemType.None,
+            m_useDurability = false,
+            m_maxDurability = 0f,
+            m_canBeReparied = false,
+            m_destroyBroken = false,
+            m_variants = 1,
+            // Even non-equippable items share the game's tooltip path.
+            m_attackForce = 50f,
+            m_attack = new Attack { m_attackRange = 2.4f, m_attackHeight = .8f },
+            m_secondaryAttack = new Attack()
+        };
+        shared.m_itemStandOffsets.Add(new ItemStand.OrientationSettings
+        {
+            m_orientations = ItemStand.Orientation.Horizontal,
+            m_position = Vector3.up * .05f
+        });
+        itemDrop.m_itemData.m_shared = shared;
         _tamingOrbSharedData = shared;
-        NonTamingOrbSharedData.Remove(shared);
-    }
-
-    private static void ConfigureVisual(GameObject prefab, ItemDrop itemDrop)
-    {
-        EnsureRootZNetView(prefab);
-        TintDragonTearCoreMeshes(prefab, TamingOrbGreen);
-        itemDrop.m_itemData.m_dropPrefab = prefab;
-        itemDrop.m_itemData.m_variant = 0;
     }
 
     internal static void NormalizeWorldItemVariant(ItemDrop itemDrop)
@@ -763,18 +754,6 @@ internal static partial class TamingOrbSystem
 
         ItemDrop? itemDrop = gameObject.GetComponent<ItemDrop>();
         return (object?)itemDrop != null && IsTamingOrb(itemDrop.m_itemData);
-    }
-
-    private static void EnsureRootZNetView(GameObject prefab)
-    {
-        if ((object?)prefab.GetComponent<ZNetView>() != null)
-        {
-            return;
-        }
-
-        ZNetView zNetView = prefab.AddComponent<ZNetView>();
-        zNetView.m_persistent = true;
-        FeedLikeGrandmaPlugin.Log.LogDebug($"{PrefabName}: added missing root ZNetView to cloned item prefab.");
     }
 
     private static void RegisterWithObjectDb(ObjectDB objectDb, GameObject prefab)
@@ -979,25 +958,6 @@ internal static partial class TamingOrbSystem
         return false;
     }
 
-    private static GameObject? FindSpawnableItemPrefab(ObjectDB objectDb, string prefabName)
-    {
-        if ((object?)ZNetScene.instance != null &&
-            ZNetScene.instance.NamedPrefabs().TryGetValue(prefabName.GetStableHashCode(), out GameObject scenePrefab) &&
-            (object?)scenePrefab != null &&
-            HasSpawnableItemShape(scenePrefab))
-        {
-            return scenePrefab;
-        }
-
-        GameObject? itemPrefab = FindItemPrefab(objectDb, prefabName);
-        if ((object?)itemPrefab != null && HasSpawnableItemShape(itemPrefab))
-        {
-            return itemPrefab;
-        }
-
-        return null;
-    }
-
     private static GameObject? FindItemPrefab(ObjectDB? objectDb, string prefabName)
     {
         if ((object?)objectDb != null)
@@ -1029,128 +989,6 @@ internal static partial class TamingOrbSystem
         }
 
         return null;
-    }
-
-    private static bool HasSpawnableItemShape(GameObject prefab)
-    {
-        if ((object?)prefab == null)
-        {
-            return false;
-        }
-
-        return (object?)prefab.GetComponent<ItemDrop>() != null &&
-               (object?)prefab.GetComponent<ZNetView>() != null &&
-               (object?)prefab.GetComponent<ZSyncTransform>() != null &&
-               (object?)prefab.GetComponent<Rigidbody>() != null &&
-               (object?)prefab.GetComponent<Floating>() != null &&
-               (object?)prefab.GetComponentInChildren<Collider>(true) != null;
-    }
-
-    private static Material? CreateSafeVisualMaterial(Material? preferred)
-    {
-        try
-        {
-            if ((object?)preferred != null)
-            {
-                return new Material(preferred);
-            }
-        }
-        catch (Exception ex)
-        {
-            FeedLikeGrandmaPlugin.Log.LogDebug($"Could not clone {PrefabName} material: {ex.Message}");
-        }
-
-        return null;
-    }
-
-    private static void TintDragonTearCoreMeshes(GameObject prefab, Color color)
-    {
-        bool tinted = false;
-        tinted |= TintRendererAtPath(prefab, "attach/model/inner", color, forceOpaque: true);
-        tinted |= TintRendererAtPath(prefab, "attach/model/hull", color, forceOpaque: false);
-
-        if (!tinted)
-        {
-            FeedLikeGrandmaPlugin.Log.LogDebug($"{PrefabName}: DragonTear core mesh renderers were not found.");
-        }
-    }
-
-    private static bool TintRendererAtPath(GameObject prefab, string path, Color color, bool forceOpaque)
-    {
-        Transform? target = prefab.transform.Find(path);
-        Renderer? renderer = target == null ? null : target.GetComponent<Renderer>();
-        if ((object?)renderer == null)
-        {
-            return false;
-        }
-
-        Material[] sharedMaterials = renderer.sharedMaterials;
-        for (int i = 0; i < sharedMaterials.Length; i++)
-        {
-            Material? material = CreateSafeVisualMaterial(sharedMaterials[i]);
-            if ((object?)material == null)
-            {
-                continue;
-            }
-
-            TintMaterial(material, color, forceOpaque);
-            sharedMaterials[i] = material;
-        }
-
-        renderer.sharedMaterials = sharedMaterials;
-        renderer.enabled = true;
-        return true;
-    }
-
-    private static void TintMaterial(Material material, Color color, bool forceOpaque)
-    {
-        Color baseColor = material.HasProperty(ColorProperty) ? material.GetColor(ColorProperty) : Color.white;
-        Color tinted = new(color.r, color.g, color.b, forceOpaque ? 1f : baseColor.a);
-
-        if (material.HasProperty(ColorProperty))
-        {
-            material.SetColor(ColorProperty, tinted);
-        }
-
-        if (material.HasProperty(TintColorProperty))
-        {
-            material.SetColor(TintColorProperty, tinted);
-        }
-
-        if (material.HasProperty(EmissionColorProperty))
-        {
-            material.EnableKeyword("_EMISSION");
-            material.SetColor(EmissionColorProperty, new Color(color.r, color.g, color.b, 1f) * 0.75f);
-        }
-
-        if (!forceOpaque)
-        {
-            return;
-        }
-
-        if (material.HasProperty(ModeProperty))
-        {
-            material.SetFloat(ModeProperty, 0f);
-        }
-
-        if (material.HasProperty(SrcBlendProperty))
-        {
-            material.SetFloat(SrcBlendProperty, (float)UnityEngine.Rendering.BlendMode.One);
-        }
-
-        if (material.HasProperty(DstBlendProperty))
-        {
-            material.SetFloat(DstBlendProperty, (float)UnityEngine.Rendering.BlendMode.Zero);
-        }
-
-        if (material.HasProperty(ZWriteProperty))
-        {
-            material.SetFloat(ZWriteProperty, 1f);
-        }
-
-        material.DisableKeyword("_ALPHABLEND_ON");
-        material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-        material.renderQueue = -1;
     }
 
     private static bool TryGetPrefabName(GameObject gameObject, out string prefabName)

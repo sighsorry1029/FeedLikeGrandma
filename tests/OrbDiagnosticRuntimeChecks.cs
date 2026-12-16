@@ -535,8 +535,8 @@ internal static class OrbDiagnosticRuntimeChecks
         Contract(orb, "TryHandleTameableUseItem", true, typeof(bool), tameable, humanoid, item);
         foreach (string name in new[] { "TryHandlePlayerUseItem", "TryHandlePendingOrb", "TryRelease" }) Contract(orb, name, true, typeof(bool), player, item);
         Contract(orb, "TryCapture", true, typeof(bool), player, game.GetType("Character", true), item);
-        Contract(orb, "BeginNetworkCapture", true, typeof(bool), player, item, zdo, typeof(string), typeof(float));
-        Contract(orb, "BeginNetworkRelease", true, typeof(bool), player, item, Nested(orb, "CapturedTamePayload"), typeof(string), unity, engine.GetType("UnityEngine.Vector3", true), engine.GetType("UnityEngine.Quaternion", true), typeof(float));
+        Contract(orb, "BeginNetworkCapture", true, typeof(bool), player, item, zdo, typeof(string));
+        Contract(orb, "BeginNetworkRelease", true, typeof(bool), player, item, Nested(orb, "CapturedTamePayload"), typeof(string), unity, engine.GetType("UnityEngine.Vector3", true), engine.GetType("UnityEngine.Quaternion", true));
         Contract(orb, "ResolveOrbItem", true, typeof(bool), typeof(string), typeof(string), typeof(bool), typeof(string));
         foreach (string name in new[] { "ReceiveCapturePreparedOnClient", "ReceiveCaptureResultOnClient", "ReceiveReleaseApprovalOnClient", "ReceiveReleaseResultOnClient", "ReceiveOrbRecoveryOnClient", "ReceiveCapturePrepareOnOwner", "ReceiveCaptureCommitOnOwner" })
             Contract(orb, name, true, typeof(void), typeof(long), package);

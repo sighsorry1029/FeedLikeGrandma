@@ -40,6 +40,7 @@ internal static partial class TamingOrbSystem
     private static readonly Dictionary<string, ClientReleaseTransaction> ClientReleaseTransactions = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, ServerReleaseTransaction> ServerReleaseTransactions = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string> ServerOrbActionLocks = new(StringComparer.Ordinal);
+    private static readonly OrbUseGate OrbUses = new();
     private static ZRoutedRpc? _orbRpcInstance;
 
     private static void RegisterOrbNetworkRpcsCore()
@@ -66,7 +67,9 @@ internal static partial class TamingOrbSystem
         RegisterOrbRpc(routedRpc, ReleaseResultClientRpc, ReceiveReleaseResultOnClient);
         RegisterOrbRpc(routedRpc, OrbRecoveryServerRpc, ReceiveOrbRecoveryOnServer);
         RegisterOrbRpc(routedRpc, OrbRecoveryClientRpc, ReceiveOrbRecoveryOnClient);
+        RegisterOrbRpc(routedRpc, OrbEffectRpc, ReceiveOrbEffect);
         _orbRpcInstance = routedRpc;
+        if (!Headless) TamingOrbEffects.Preload();
     }
 
     private static void RegisterOrbRpc(
@@ -91,15 +94,113 @@ internal static partial class TamingOrbSystem
         ClientReleaseTransactions.Clear();
         ServerReleaseTransactions.Clear();
         ServerOrbActionLocks.Clear();
+        OrbUses.Clear();
+        TamingOrbEffects.Clear();
         _orbRpcInstance = null;
     }
+
+    // Peer IDs come from authenticated RPCs. This short reservation only serializes
+    // different Orbs. Individual item and animal locks outlive it until reconciled.
+    private sealed class OrbUseGate
+    {
+        private const double SuccessCooldownSeconds = 1d;
+        private const double FailureRetrySeconds = 0.25;
+        private readonly Dictionary<long, (string Transaction, double Until)> _pending = new();
+        private readonly Dictionary<long, double> _success = new();
+        private readonly Dictionary<long, double> _retryAfter = new();
+        private readonly Dictionary<(long Peer, string Transaction), double> _refused = new();
+        private double _nextCleanup;
+
+        internal void Clear()
+        {
+            _pending.Clear();
+            _success.Clear();
+            _retryAfter.Clear();
+            _refused.Clear();
+            _nextCleanup = 0;
+        }
+
+        internal bool CanStart(long peer, double now)
+        {
+            if (_pending.TryGetValue(peer, out var active) && active.Until > now) return false;
+            if (_success.TryGetValue(peer, out double completed) && completed + SuccessCooldownSeconds > now) return false;
+            return !RetryLimited(peer, now);
+        }
+
+        internal bool RetryLimited(long peer, double now) =>
+            _retryAfter.TryGetValue(peer, out double until) && until > now;
+
+        // Only a new, authenticated action that actually failed starts this window.
+        // A blocked keypress, a retransmission or a recovery must never extend it.
+        internal void Fail(long peer, double now) => _retryAfter[peer] = now + FailureRetrySeconds;
+
+        internal void Reject(long peer, string transaction, double now)
+        {
+            RememberRefusal(peer, transaction, now);
+            Fail(peer, now);
+        }
+
+        // A delayed copy of a rejected request must not become a new reservation
+        // after cooldown expiry, when the requesting client has already rolled back.
+        internal bool AllowRequest(long peer, string transaction, double now)
+        {
+            if (now >= _nextCleanup)
+            {
+                _nextCleanup = now + 60;
+                foreach (long key in new List<long>(_pending.Keys))
+                    if (_pending[key].Until <= now) _pending.Remove(key);
+                foreach (long key in new List<long>(_success.Keys))
+                    if (_success[key] + SuccessCooldownSeconds <= now) _success.Remove(key);
+                foreach (long key in new List<long>(_retryAfter.Keys))
+                    if (_retryAfter[key] <= now) _retryAfter.Remove(key);
+                foreach (var key in new List<(long, string)>(_refused.Keys))
+                    if (_refused[key] <= now) _refused.Remove(key);
+            }
+            if (_refused.TryGetValue((peer, transaction), out double until) && until > now) return false;
+            if (CanStart(peer, now)) return true;
+            RememberRefusal(peer, transaction, now);
+            return false;
+        }
+
+        private void RememberRefusal(long peer, string transaction, double now)
+        {
+            if (_refused.Count < MaxOrbServerTransactions)
+                _refused[(peer, transaction)] = now + OrbPendingRetentionTicks / TimeSpan.TicksPerSecond;
+        }
+
+        internal void Reserve(long peer, string transaction, double now) =>
+            _pending[peer] = (transaction, now + OrbPrepareTimeoutSeconds);
+
+        internal void Cancel(long peer, string transaction)
+        {
+            if (_pending.TryGetValue(peer, out var active) && active.Transaction == transaction)
+                _pending.Remove(peer);
+        }
+
+        internal void Succeed(long peer, double now)
+        {
+            if (!_success.TryGetValue(peer, out double previous) || now > previous)
+                _success[peer] = now;
+        }
+    }
+
+    private static bool OrbUseBlocked(long peer, string transaction, out string message)
+    {
+        message = string.Empty;
+        double now = Time.realtimeSinceStartupAsDouble;
+        if (OrbUses.AllowRequest(peer, transaction, now)) return false;
+        message = OrbBlockMessage(peer, now);
+        return true;
+    }
+
+    private static string OrbBlockMessage(long peer, double now) =>
+        FeedLocalization.Text(OrbUses.RetryLimited(peer, now) ? "$flg_taming_orb_retry" : "$flg_taming_orb_pending");
 
     private static bool BeginNetworkCapture(
         Player player,
         ItemDrop.ItemData item,
         ZDOID targetId,
-        string expectedPrefab,
-        float delay)
+        string expectedPrefab)
     {
         ZRoutedRpc? routedRpc = ZRoutedRpc.instance;
         long serverPeerId = routedRpc?.GetServerPeerID() ?? 0L;
@@ -130,21 +231,12 @@ internal static partial class TamingOrbSystem
             ClientCaptureTransactions.Remove(request.TransactionId);
             return false;
         }
+        PlayOrbUseEffect(player, request.TransactionId, expectedPrefab, default, targetId);
         player.GetInventory().Changed();
         routedRpc.InvokeRoutedRPC(serverPeerId, CaptureRequestServerRpc, request.Write());
-        FeedLikeGrandmaPlugin.Instance.StartCoroutine(CompleteCaptureDelay(request.TransactionId, delay));
-        FeedLikeGrandmaPlugin.Instance.StartCoroutine(RetryCaptureTransaction(request.TransactionId));
+        if (ClientCaptureTransactions.ContainsKey(request.TransactionId))
+            FeedLikeGrandmaPlugin.Instance.StartCoroutine(RetryCaptureTransaction(request.TransactionId));
         return true;
-    }
-
-    private static IEnumerator CompleteCaptureDelay(string transactionId, float delay)
-    {
-        yield return new WaitForSeconds(delay);
-        if (ClientCaptureTransactions.TryGetValue(transactionId, out ClientCaptureTransaction? transaction))
-        {
-            transaction.DelayElapsed = true;
-            TryCommitCaptureOnClient(transaction);
-        }
     }
 
     private static IEnumerator RetryCaptureTransaction(string transactionId)
@@ -238,38 +330,50 @@ internal static partial class TamingOrbSystem
         }
 
         if (HandleRecordedCaptureRequest(sender, request)) return;
+        if (OrbUseBlocked(sender, request.TransactionId, out string blocked))
+        {
+            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, blocked));
+            return;
+        }
+
+        void RejectCapture(string token)
+        {
+            OrbUses.Reject(sender, request.TransactionId, Time.realtimeSinceStartupAsDouble);
+            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text(token)));
+        }
+
         ZDO? requesterZdo = ZDOMan.instance.GetZDO(request.RequesterId);
         ZDO? targetZdo = ZDOMan.instance.GetZDO(request.TargetId);
         if (requesterZdo == null || targetZdo == null ||
             Vector3.Distance(requesterZdo.GetPosition(), targetZdo.GetPosition()) > CaptureRange + 1f)
         {
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text("$flg_taming_orb_too_far")));
+            RejectCapture("$flg_taming_orb_too_far");
             return;
         }
 
         if (!FeedWardCompatibility.IsAllowed(requesterZdo, targetZdo.GetPosition()))
         {
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text(FeedWardCompatibility.DeniedToken)));
+            RejectCapture(FeedWardCompatibility.DeniedToken);
             return;
         }
 
         if (!CanCaptureReleasedCreature(targetZdo) || HasUnresolvedCaptureForTarget(request.TargetId) ||
             FeedCuisineCompatibility.IsMilkBusyOnServer(request.TargetId))
         {
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text("$flg_taming_orb_target_busy")));
+            RejectCapture("$flg_taming_orb_target_busy");
             return;
         }
         if (ServerCaptureLocks.TryGetValue(request.TargetId, out string lockedBy) &&
             !lockedBy.Equals(request.TransactionId, StringComparison.Ordinal))
         {
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text("$flg_taming_orb_target_busy")));
+            RejectCapture("$flg_taming_orb_target_busy");
             return;
         }
 
         if (ServerOrbActionLocks.TryGetValue(request.OrbId, out string orbLockedBy) &&
             !orbLockedBy.Equals(request.TransactionId, StringComparison.Ordinal))
         {
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text("$flg_taming_orb_pending")));
+            RejectCapture("$flg_taming_orb_pending");
             return;
         }
 
@@ -283,12 +387,13 @@ internal static partial class TamingOrbSystem
         if (!PersistCapture(transaction, TamingOrbJournal.Reserved))
         {
             LogOrbFailure("capture_reservation_write_failed", request.OrbId, request.TransactionId);
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text("$flg_taming_orb_recovery_blocked")));
+            RejectCapture("$flg_taming_orb_recovery_blocked");
             return;
         }
         ServerCaptureTransactions[request.TransactionId] = transaction;
         ServerCaptureLocks[request.TargetId] = request.TransactionId;
         ServerOrbActionLocks[request.OrbId] = request.TransactionId;
+        OrbUses.Reserve(sender, request.TransactionId, Time.realtimeSinceStartupAsDouble);
         ForwardCapturePrepare(transaction);
     }
 
@@ -441,8 +546,7 @@ internal static partial class TamingOrbSystem
 
     private static void TryCommitCaptureOnClient(ClientCaptureTransaction transaction)
     {
-        if (!transaction.DelayElapsed || transaction.Prepared == null ||
-            transaction.Phase != OrbCaptureClientPhase.Requesting)
+        if (transaction.Prepared == null || transaction.Phase != OrbCaptureClientPhase.Requesting)
         {
             return;
         }
@@ -555,7 +659,7 @@ internal static partial class TamingOrbSystem
             return;
         }
 
-        // Recheck just before the first destructive dispatch, after the capture delay.
+        // Recheck just before the first destructive dispatch, after owner preparation.
         // Later retries may refer to an already deleted animal and must still resolve.
         if (!transaction.CommitForwarded)
         {
@@ -566,6 +670,8 @@ internal static partial class TamingOrbSystem
                 CompleteUndispatchedCaptureFailure(transaction, FeedLocalization.Text(FeedWardCompatibility.DeniedToken));
                 return;
             }
+            transaction.EffectPosition = target.GetPosition();
+            transaction.EffectPrefab = target.GetPrefab();
         }
 
         transaction.OwnerPeerId = ownerPeerId;
@@ -677,7 +783,14 @@ internal static partial class TamingOrbSystem
         transaction.Phase = OrbCaptureServerPhase.Completed;
         transaction.UpdatedAtTicks = OrbNetworkTimeTicks();
         ReleaseCaptureLock(transaction);
+        if (!transaction.Recovering)
+        {
+            if (result.Success) OrbUses.Succeed(transaction.RequesterPeerId, Time.realtimeSinceStartupAsDouble);
+            else OrbUses.Fail(transaction.RequesterPeerId, Time.realtimeSinceStartupAsDouble);
+        }
         SendCaptureResultToClient(transaction);
+        if (result.Success && !transaction.Recovering)
+            SendOrbEffect(transaction.RequesterPeerId, result.TransactionId, true, transaction.EffectPosition, transaction.EffectPrefab);
     }
 
     private static void ReceiveCaptureResultOnClient(long sender, ZPackage pkg)
@@ -699,9 +812,13 @@ internal static partial class TamingOrbSystem
         }
 
         ClientCaptureTransactions.Remove(result.TransactionId);
+        // The server times from confirmation. The client only skips requests that are
+        // definitely too early, so a delayed reply cannot restart the full cooldown.
+        if (transaction.Prepared != null && !IsOrbServer())
+            OrbUses.Succeed(ZRoutedRpc.instance.PeerId(), transaction.StartedRealtime);
         ResolveOrbItem(transaction.Request.TransactionId, transaction.Request.OrbId, true, transaction.Prepared?.Write().GetBase64() ?? string.Empty);
-        if ((object?)player != null &&
-            CapturedTamePayload.TryDeserialize(transaction.Prepared!.Payload, out CapturedTamePayload? payload, logWarnings: false) &&
+        if ((object?)player != null && transaction.Prepared != null &&
+            CapturedTamePayload.TryDeserialize(transaction.Prepared.Payload, out CapturedTamePayload? payload, logWarnings: false) &&
             payload != null)
         {
             FeedLocalization.Message(player, "$flg_taming_orb_captured", GetPayloadDisplayName(payload));
@@ -715,8 +832,7 @@ internal static partial class TamingOrbSystem
         string creatureManagerState,
         GameObject creaturePrefab,
         Vector3 spawnPosition,
-        Quaternion spawnRotation,
-        float delay)
+        Quaternion spawnRotation)
     {
         ZRoutedRpc? routedRpc = ZRoutedRpc.instance;
         long serverPeerId = routedRpc?.GetServerPeerID() ?? 0L;
@@ -752,21 +868,12 @@ internal static partial class TamingOrbSystem
             ClientReleaseTransactions.Remove(request.TransactionId);
             return false;
         }
+        PlayOrbUseEffect(player, request.TransactionId, payload.Prefab, spawnPosition);
         player.GetInventory().Changed();
         routedRpc.InvokeRoutedRPC(serverPeerId, ReleaseRequestServerRpc, request.Write());
-        FeedLikeGrandmaPlugin.Instance.StartCoroutine(CompleteReleaseDelay(request.TransactionId, delay));
-        FeedLikeGrandmaPlugin.Instance.StartCoroutine(RetryReleaseTransaction(request.TransactionId));
+        if (ClientReleaseTransactions.ContainsKey(request.TransactionId))
+            FeedLikeGrandmaPlugin.Instance.StartCoroutine(RetryReleaseTransaction(request.TransactionId));
         return true;
-    }
-
-    private static IEnumerator CompleteReleaseDelay(string transactionId, float delay)
-    {
-        yield return new WaitForSeconds(delay);
-        if (ClientReleaseTransactions.TryGetValue(transactionId, out ClientReleaseTransaction? transaction))
-        {
-            transaction.DelayElapsed = true;
-            TryExecuteReleaseOnClient(transaction);
-        }
     }
 
     private static IEnumerator RetryReleaseTransaction(string transactionId)
@@ -859,10 +966,22 @@ internal static partial class TamingOrbSystem
         }
 
         if (HandleRecordedReleaseRequest(sender, request)) return;
+        if (OrbUseBlocked(sender, request.TransactionId, out string blocked))
+        {
+            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, blocked));
+            return;
+        }
+
+        void RejectRelease(string token)
+        {
+            OrbUses.Reject(sender, request.TransactionId, Time.realtimeSinceStartupAsDouble);
+            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text(token)));
+        }
+
         if (ServerOrbActionLocks.TryGetValue(request.OrbId, out string lockedBy) &&
             !lockedBy.Equals(request.TransactionId, StringComparison.Ordinal))
         {
-            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text("$flg_taming_orb_pending")));
+            RejectRelease("$flg_taming_orb_pending");
             return;
         }
 
@@ -870,13 +989,13 @@ internal static partial class TamingOrbSystem
         if (requesterZdo == null ||
             Vector3.Distance(requesterZdo.GetPosition(), request.SpawnPosition) > ReleaseAimRange + ReleaseUpOffset + 2f)
         {
-            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text("$flg_taming_orb_release_failed")));
+            RejectRelease("$flg_taming_orb_release_failed");
             return;
         }
 
         if (!FeedWardCompatibility.IsAllowed(requesterZdo, request.SpawnPosition))
         {
-            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text(FeedWardCompatibility.DeniedToken)));
+            RejectRelease(FeedWardCompatibility.DeniedToken);
             return;
         }
 
@@ -889,11 +1008,12 @@ internal static partial class TamingOrbSystem
         if (!PersistReleaseResult(transaction, null))
         {
             LogOrbFailure("release_reservation_write_failed", request.OrbId, request.TransactionId);
-            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text("$flg_taming_orb_recovery_blocked")));
+            RejectRelease("$flg_taming_orb_recovery_blocked");
             return;
         }
         ServerReleaseTransactions[request.TransactionId] = transaction;
         ServerOrbActionLocks[request.OrbId] = request.TransactionId;
+        OrbUses.Reserve(sender, request.TransactionId, Time.realtimeSinceStartupAsDouble);
         SendReleaseApprovalToClient(transaction);
     }
 
@@ -920,13 +1040,12 @@ internal static partial class TamingOrbSystem
             return;
         }
 
-        transaction.Approved = true;
         TryExecuteReleaseOnClient(transaction);
     }
 
     private static void TryExecuteReleaseOnClient(ClientReleaseTransaction transaction)
     {
-        if (!transaction.DelayElapsed || !transaction.Approved || transaction.SpawnAttempted)
+        if (transaction.SpawnAttempted)
         {
             return;
         }
@@ -959,11 +1078,11 @@ internal static partial class TamingOrbSystem
             return;
         pending.Phase = OrbPendingPhase.Spawning;
         if (!TryUpdatePendingOrbItem(transaction.Item, pending)) return;
-        player.GetInventory().Changed();
         transaction.SpawnAttempted = true;
         GameObject? spawned = null;
         try
         {
+            player.GetInventory().Changed();
             byte[] inventory = transaction.Payload.DecodeInventory();
             spawned = UnityEngine.Object.Instantiate(
                 transaction.CreaturePrefab,
@@ -1050,6 +1169,8 @@ internal static partial class TamingOrbSystem
             return;
         }
 
+        Vector3 effectPosition = default;
+        int effectPrefab = 0;
         if (result.Success)
         {
             ZDO? spawnedZdo = ZDOMan.instance.GetZDO(result.SpawnedId);
@@ -1057,13 +1178,22 @@ internal static partial class TamingOrbSystem
             {
                 return;
             }
+            effectPosition = spawnedZdo!.GetPosition();
+            effectPrefab = spawnedZdo.GetPrefab();
         }
 
         if (!PersistReleaseResult(transaction, result)) return;
         transaction.Result = result;
         transaction.UpdatedAtTicks = OrbNetworkTimeTicks();
-        if (!result.Success) ReleaseReleaseLock(transaction);
+        OrbUses.Cancel(sender, result.TransactionId);
+        if (result.Success) OrbUses.Succeed(sender, Time.realtimeSinceStartupAsDouble);
+        else
+        {
+            OrbUses.Fail(sender, Time.realtimeSinceStartupAsDouble);
+            ReleaseReleaseLock(transaction);
+        }
         SendReleaseResultToClient(transaction);
+        if (result.Success) SendOrbEffect(transaction.RequesterPeerId, result.TransactionId, false, effectPosition, effectPrefab);
     }
 
     private static void ReceiveReleaseResultOnClient(long sender, ZPackage pkg)
@@ -1083,6 +1213,10 @@ internal static partial class TamingOrbSystem
             transaction.Spawned = null;
         }
 
+        // A matching historical receipt can also empty an old Orb without a new spawn.
+        if (result.Success && transaction.Result?.Success == true &&
+            transaction.Result.SpawnedId.Equals(result.SpawnedId) && !IsOrbServer())
+            OrbUses.Succeed(ZRoutedRpc.instance.PeerId(), transaction.StartedRealtime);
         FinishReleaseClient(transaction, result.Success, result.Message);
     }
 
@@ -1256,6 +1390,7 @@ internal static partial class TamingOrbSystem
         };
         if (!PersistCapture(transaction, TamingOrbJournal.CompletedFailure, failed)) return;
         transaction.Prepared = OrbCapturePrepared.Failure(transaction.Request, message);
+        if (!transaction.Recovering) OrbUses.Fail(transaction.RequesterPeerId, Time.realtimeSinceStartupAsDouble);
         SendCapturePreparedToClient(transaction);
         ReleaseCaptureLock(transaction);
         ServerCaptureTransactions.Remove(transaction.Request.TransactionId);
@@ -1304,16 +1439,12 @@ internal static partial class TamingOrbSystem
             ExpectedPrefab = transaction.Request.ExpectedPrefab,
             Message = message
         };
-        if (!PersistCapture(transaction, TamingOrbJournal.CompletedFailure, result)) return;
-        transaction.Result = result;
-        transaction.Phase = OrbCaptureServerPhase.Completed;
-        transaction.UpdatedAtTicks = OrbNetworkTimeTicks();
-        ReleaseCaptureLock(transaction);
-        SendCaptureResultToClient(transaction);
+        CompleteCaptureResult(transaction, result);
     }
 
     private static void ReleaseCaptureLock(ServerCaptureTransaction transaction)
     {
+        OrbUses.Cancel(transaction.RequesterPeerId, transaction.Request.TransactionId);
         if (ServerCaptureLocks.TryGetValue(transaction.Request.TargetId, out string transactionId) &&
             transactionId.Equals(transaction.Request.TransactionId, StringComparison.Ordinal))
         {
@@ -1530,13 +1661,15 @@ internal static partial class TamingOrbSystem
         public ItemDrop.ItemData Item { get; set; } = null!;
         public OrbCapturePrepared? Prepared { get; set; }
         public OrbCaptureClientPhase Phase { get; set; }
-        public bool DelayElapsed { get; set; }
         public float StartedRealtime { get; init; }
         public float LastSentRealtime { get; set; }
     }
 
     private sealed class ServerCaptureTransaction
     {
+        public Vector3 EffectPosition { get; set; }
+        public int EffectPrefab { get; set; }
+        public bool Recovering { get; set; }
         public OrbCaptureRequest Request { get; init; } = null!;
         public long RequesterPeerId { get; set; }
         public long OwnerPeerId { get; set; }
@@ -1562,8 +1695,6 @@ internal static partial class TamingOrbSystem
         public ItemDrop.ItemData Item { get; set; } = null!;
         public CapturedTamePayload Payload { get; init; } = null!;
         public GameObject CreaturePrefab { get; init; } = null!;
-        public bool Approved { get; set; }
-        public bool DelayElapsed { get; set; }
         public bool SpawnAttempted { get; set; }
         public GameObject? Spawned { get; set; }
         public OrbReleaseResult? Result { get; set; }

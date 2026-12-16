@@ -1,0 +1,33 @@
+# 길들이기 구슬과 먹이통 월드 검사
+
+FeedLikeGrandma 폴더에서 실행한다. 기본 입력은 `bin\Debug\FeedLikeGrandma.dll`이다. 다른 DLL을 지정할 때는 `-Options @{ Dll = '절대 경로' }`를 쓴다.
+
+```powershell
+.\GameTest\Run.ps1 -ListScenarios
+.\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ PrepareOnly = $true }
+.\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Headless = $true }
+.\GameTest\Run.ps1 -Scenario OrbWorld
+.\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Effects = $true }
+.\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Barrel = $true }
+```
+
+각 실행은 별도 월드를 만든다. 같은 프로젝트에서 여러 모드를 시험할 때는 한 번에 하나씩 실행한다. 직접 실행하려면 `.\GameTest\Orb\Run.ps1`, `.\GameTest\Orb\Run.ps1 -Headless`, `.\GameTest\Orb\Run.ps1 -Effects`를 사용한다.
+
+| 실행 옵션 | 확인하는 내용 |
+| --- | --- |
+| `PrepareOnly` | 클라이언트 사본, 공용 데이터 연결과 호스트 빌드 준비. 게임을 실행하지 않는다. |
+| `Headless` | 그래픽 없는 클라이언트에서 먹이통 충돌체와 표시 생략, 구슬 몸체와 아이콘 등록, 효과 번들 미로딩, 드롭 데이터와 회수 후 식별자 유지 |
+| `Barrel` | 기본 설정의 FLG_FeedBarrel 등록, 4×3 먹이 표시, 재질 및 용량 변경, 보관함 접근과 멧돼지 자동 급식을 확인한다. `barrel-*.png`에 실제 게임 화면을 저장한다. |
+| 기본 | 3.45m와 3.55m에서 일반 상호작용 대상과 길들이기·성장·포만·레벨 진행률 및 웅크리기 먹이 아이콘 표시 여부 확인, 5m 밖 포획 거절, 일반 상호작용 범위 밖에서 단축바로 늑대 포획, 방출·회수, 아이콘과 드롭된 구슬·고리·미니어처 표시 |
+| `Effects` | 그래픽·오디오 클라이언트에서 즉시 효과, 야생 개체 거절, 첫 요청 지연과 자동 재전송, 처리 중 다른 구슬 사용 차단, 포획·방출 성공 후 1초 공용 대기와 서버 거절 후 짧은 재시도 제한, 관찰자 중복 통지 처리 |
+| `Film` | 기본 검사와 함께 구슬의 10초 회전 구간을 초당 30장으로 촬영한다. 시작과 끝을 포함한 JPG 301장을 만든다. |
+
+그래픽 검사와 효과 검사는 오프라인 로컬 월드에서 수행한다. 관찰자 검사는 같은 프로세스에서 다른 요청자의 알림을 모의한다. 복수 클라이언트 접속, 실제 전용 서버, Steam·PlayFab 인증은 별도 검증 대상이다. [Harebound 모듈](../../../CustomCreatures/Creatures/Harebound)의 `HareRig.cs`와 `HareMesh.cs`가 있으면 추가 미니어처 검사를 수행한다. 두 소스 중 하나라도 없으면 해당 사례만 `SKIP`으로 기록한다.
+
+## 파일과 결과
+
+- Valheim Test Manager가 프로젝트의 `GameTest\runtime\Client`를 준비한다. 호스트는 준비된 게임 원본 DLL을 참조하며 세션에만 설치된다. `StreamingAssets`는 매니저의 읽기 전용 공용 캐시를 쓴다.
+- 실행 결과는 `GameTest\logs\<실행 ID>\Client`에 남는다. `creature-input.txt`에 모드 및 호스트 DLL 해시를 기록하고, `world.log`에 전용 검사 결과를 기록한다. 해당 모드의 `PASS OrbWorld`와 `COMPLETE world errors=0`, 매니저의 `restore.json` 복구 성공을 확인한다.
+- 세이브는 `GameTest\saves\<실행 ID>\Client`, 검증용 PNG와 선택 촬영한 원본은 `GameTest\captures\<실행 ID>`에 보관한다. 일반 검사에서는 연속 JPG를 만들지 않는다.
+- 이전 D 드라이브의 임시 실행기와 별도 게임 사본은 사용하지 않는다. 구버전 Chitin 검사에서 쓰던 발톱과 외피 구조는 현재의 Core·InnerRing·OuterRing·Physics 구조에 맞춰 바꿨다.
+- 이전 실행의 캡처·세이브·로그는 `GameTest\history\legacy-world`에 보관한다. 효과 검사에는 이전 최종 검사 소스가 남아 있지 않아 기존 실행 기록과 현재 모드의 처리 순서를 바탕으로 재구성한 사례를 사용한다.
