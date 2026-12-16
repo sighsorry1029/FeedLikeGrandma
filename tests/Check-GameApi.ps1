@@ -129,6 +129,7 @@ try {
         $element = $game.MainModule.GetType('HotkeyBar').NestedTypes | Where-Object Name -eq 'ElementData'
         if ((Get-Field $element 'm_icon').FieldType.FullName -ne 'UnityEngine.UI.Image' -or
             (Get-Field $element 'm_used').FieldType.FullName -ne 'System.Boolean') { throw 'Hotbar field mismatch' }
+        $contracts = 0
         foreach ($spec in @(
             'StatusEffect|GetTooltipString||System.String', 'SE_Stats|GetTooltipString||System.String',
             'FejdStartup|SetupGui||System.Void', 'FejdStartup|Start||System.Void',
@@ -139,20 +140,26 @@ try {
                 (Get-Signature $_.Parameters) -eq $parts[2] -and $_.ReturnType.FullName -eq $parts[3]
             })
             if ($matches.Count -ne 1) { throw "Dynamic method mismatch: $spec" }
+            $contracts++
         }
         foreach ($spec in @(
             'ZNet|m_adminList|SyncedList', 'ZNet|m_connectionStatus|ZNet/ConnectionStatus',
             'ZNetPeer|m_socket|ISocket', 'ZRpc|m_socket|ISocket',
             'ZPlayFabSocket|m_remotePlayerId|System.String',
+            'ZPlayFabSocket|m_zlibWorkQueue|PlayFabZLibWorkQueue',
             'ZRoutedRpc|m_peers|System.Collections.Generic.List`1<ZNetPeer>',
             'ZRpc|m_functions|System.Collections.Generic.Dictionary`2<System.Int32,ZRpc/RpcMethodBase>'
         )) {
             $parts = $spec.Split('|')
-            if ((Get-Field ($game.MainModule.GetType($parts[0])) $parts[1]).FieldType.FullName -ne $parts[2]) {
+            $field = Get-Field ($game.MainModule.GetType($parts[0])) $parts[1]
+            # The PlayFab adapter uses DeclaredField on the socket instance.
+            if ($field.FieldType.FullName -ne $parts[2] -or
+                ($parts[0] -eq 'ZPlayFabSocket' -and ($field.IsStatic -or $field.DeclaringType.FullName -ne $parts[0]))) {
                 throw "ServerSync reflection field mismatch: $spec"
             }
+            $contracts++
         }
     } finally { $game.Dispose() }
-    Write-Output "PASS: $references direct game references, $targets explicit Harmony targets/arguments, $bindings private bindings, hotbar fields and 13 dynamic/reflection contracts."
+    Write-Output "PASS: $references direct game references, $targets explicit Harmony targets/arguments, $bindings private bindings, hotbar fields and $contracts dynamic/reflection contracts."
     Write-Output 'Metadata/IL validation only; this does not execute Harmony detours, Unity, Mono, RPC transport, or optional mods.'
 } finally { $plugin.Dispose(); $resolver.Dispose() }

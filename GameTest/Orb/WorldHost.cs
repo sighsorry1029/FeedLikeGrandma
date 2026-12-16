@@ -55,7 +55,7 @@ public sealed class WorldHost : BaseUnityPlugin
         int option=Array.IndexOf(args,"-orbCase");
         if(option<0 || option+1>=args.Length)return;
         mode=args[option+1];
-        if(mode!="Headless" && mode!="Visual" && mode!="Effects" && mode!="Barrel")return;
+        if(mode!="Headless" && mode!="Visual" && mode!="Effects" && mode!="Barrel" && mode!="Hammer")return;
         file=report;
         try
         {
@@ -151,6 +151,7 @@ public sealed class WorldHost : BaseUnityPlugin
             case "Headless": yield return OrbHeadless.Run(Log); break;
             case "Visual":   yield return OrbVisual.Run(Log,CreatureWorld.Captures); break;
             case "Barrel":   yield return OrbVisual.Run(Log,CreatureWorld.Captures,true); break;
+            case "Hammer":   yield return OrbVisual.CheckHammer(Log); break;
             case "Effects":  yield return OrbEffects.Run(Log); break;
         }
         Log("PASS OrbWorld "+mode);

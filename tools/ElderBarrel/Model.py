@@ -17,6 +17,27 @@ rng = Random(1086)
 noise = [[rng.uniform(-1, 1) for x in range(256)] for y in range(256)]
 
 
+def grain_radius(u, v):
+    return sqrt(u*u+v*v) + .7*sin(.4*v) + .7*cos(.33*u)
+
+
+def sap(x, y):
+    # Only the large end cuts reach these rings. Leg ends share the inner 19 px.
+    u, v = x-44, y-209
+    if v >= 0 or y < 162 or x >= 90:
+        return 0
+    a, r = atan2(-v, u), grain_radius(u, v)
+    strength = 0
+    for radius, start, end in ((24.55,.82,1.87), (24.55,2.02,2.45),
+                               (30.55,.22,.70), (30.55,1.04,1.37), (30.55,1.72,1.96)):
+        taper = min(1, (a-start)*9, (end-a)*9)
+        if taper > 0:
+            edge = abs(r-radius)
+            strength = max(strength, taper*(.83+.16*noise[y][x]) *
+                           (.84*max(0, min(1, 1.19-edge)) + .16*max(0, 1-edge/2)))
+    return strength
+
+
 def sample(x, y):
     n = noise[y][x]
     block = noise[y // 3][x // 4]
@@ -43,7 +64,7 @@ def sample(x, y):
             shade *= 1.13
     elif x < 90:  # Cross-grain cuts
         u, v = x - 44, y - 209
-        r = sqrt(u*u+v*v) + .7*sin(.4*v) + .7*cos(.33*u)
+        r = grain_radius(u, v)
         shade = 1.03 + .10*n + .06*block + .13*sin(r*1.35)
         if r % 6 < 1.15:
             shade *= .7
@@ -69,12 +90,13 @@ def sample(x, y):
     return tuple(min(255, max(0, c*shade)) for c in base)
 
 
-image = bpy.data.images.new("Elder", 256, 256, alpha=False)
+image = bpy.data.images.new("Elder", 256, 256, alpha=True)
+image.alpha_mode = 'CHANNEL_PACKED'
 pixels = []
 for y in range(256):
     for x in range(256):
         pixels.extend(c/255 for c in sample(x, y))
-        pixels.append(1)
+        pixels.append(1 - sap(x, y))
 image.pixels[:] = pixels
 image.filepath_raw = str(out / "Elder.png")
 image.file_format = 'PNG'
@@ -307,7 +329,13 @@ for y in range(188, 256):
 image.pixels[:] = plain
 scene.render.filepath = str(out/'PlainIcon.png')
 bpy.ops.render.render(write_still=True)
-image.pixels[:] = original
+glowing = list(original)
+for i in range(0, len(glowing), 4):
+    mix = 1-original[i+3]
+    if mix > 0:
+        for j, tint in enumerate((.16, .91, .62)):
+            glowing[i+j] = original[i+j]*(1-mix) + tint*mix
+image.pixels[:] = glowing
 image.pack()
 tree.links.new(tex.outputs[0], bsdf.inputs['Emission Color'])
 sep = tree.nodes.new('ShaderNodeSeparateColor')

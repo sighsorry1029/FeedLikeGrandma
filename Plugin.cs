@@ -37,7 +37,7 @@ internal enum RuntimeRefreshFlags
 public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
 {
     internal const string ModName = "FeedLikeGrandma";
-    internal const string ModVersion = "1.3.0";
+    internal const string ModVersion = "1.3.1";
     internal const string Author = "sighsorry";
     private const string ModGuid = $"{Author}.{ModName}";
     private static readonly string ConfigFileName = $"{ModGuid}.cfg";
@@ -346,7 +346,7 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
             "Build cost for Feed Barrel. Format: ItemPrefab:Amount,OtherPrefab:Amount. Leave empty to disable the Feed Barrel and container auto-feed.", order: 960);
 
         FeedBarrelMaterialStyle = config(general, "Feed Barrel Material", FeedBarrelMaterial.Ectoplasm,
-            "Ectoplasm lights the knots and cracks in the Feed Barrel. Default uses plain wood. Both styles display up to 12 stacks on the same flat trough.", order: 950);
+            "Ectoplasm lights the knots, cracks and growth rings at both ends of the Feed Barrel. Default uses plain wood. Both styles display up to 12 stacks on the same flat trough.", order: 950);
 
         FeedBarrelContainerColumns = config(general, "Feed Barrel Container Columns", 6,
             new ConfigDescription(

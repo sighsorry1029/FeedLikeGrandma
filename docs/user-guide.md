@@ -198,7 +198,9 @@ Supported ItemDataManager copies can also participate in EpicLoot ground stackin
 
 With the coordinated FineDining update installed, FineDining owns both the ItemDataManager merge and its own expiry/freshness composition; FeedLikeGrandma only filters protected barrel drops. Without FineDining, FeedLikeGrandma owns the ItemDataManager merge. Older FineDining builds that do not declare this shared contract still refuse the combined EpicLoot/ItemDataManager route; update both mods together. Install the same coordinated DLLs on the host/server and clients, then restart. Provider discovery uses active ground-stack or inventory patches, including the inventory patches that remain if a compatibility plugin removed an original ground-stack patch. It does not initialize every bundled manager just because its DLL is present.
 
-The Feed Barrel appears in the Hammer's Misc category. Its recipe, material, columns, and rows are configurable. The default inventory is 6 by 2. Choose **Ectoplasm** for glowing knots in the bark (default) or **Default** for plain wood.
+The Feed Barrel appears under **Misc**, **Storage**, and **Food** in the Hammer menu. Its recipe, material, columns, and rows are configurable. The default inventory is 6 by 2. With **Ectoplasm** (the default), the knots glow and faint green streaks follow the growth rings at both ends. Choose **Default** for plain wood.
+
+DataForge keeps custom tab assignments. If a server's existing layout shows the barrel only under **Show All**, the host can add `FLG_FeedBarrel` to the desired Hammer tab's `pieces` list in the active `BepInEx/config/DataForge/hammerLayout.on.yml` or `hammerLayout.off.yml`. Keep the other entries and leave the generated reference file alone.
 
 The flat trough shows up to 12 stacks in inventory order, four across and three deep. Each model represents one stack. Empty slots are skipped and the display does not limit storage. Some modded items lack a suitable static model. Open the barrel to see all items and exact counts.
 

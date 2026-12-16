@@ -12,7 +12,6 @@ internal static class FeedBarrelSystem
 {
     internal const string PrefabName = "FLG_FeedBarrel";
     internal const float BedHeight = .768f;
-    private const string SourcePrefabName = "piece_chest_barrel";
     private const int DefaultColumns = 6;
     private const int DefaultRows = 2;
     private const int MinColumns = 6;
@@ -31,41 +30,31 @@ internal static class FeedBarrelSystem
 
     internal static void RegisterPrefabsAndPieces(ObjectDB? objectDb = null)
     {
-        objectDb ??= ObjectDB.instance;
-        GameObject? prefab = RegisterPersistentPrefabCore(objectDb, configureBuildRequirements: true);
+        RegisterPersistentPrefabCore(objectDb ?? ObjectDB.instance, initializing: false);
+    }
+
+    internal static void RegisterPersistentPrefab(ObjectDB? objectDb = null)
+    {
+        RegisterPersistentPrefabCore(objectDb ?? ObjectDB.instance, initializing: true);
+    }
+
+    private static void RegisterPersistentPrefabCore(ObjectDB? objectDb, bool initializing)
+    {
+        GameObject? prefab = EnsurePrefab();
         if ((object?)prefab == null)
         {
             return;
         }
 
-        RegisterWithHammer(objectDb, prefab);
-    }
-
-    internal static void RegisterPersistentPrefab(ObjectDB? objectDb = null)
-    {
-        RegisterPersistentPrefabCore(
-            objectDb ?? ObjectDB.instance,
-            configureBuildRequirements: false);
-    }
-
-    private static GameObject? RegisterPersistentPrefabCore(
-        ObjectDB? objectDb,
-        bool configureBuildRequirements)
-    {
-        GameObject? prefab = EnsurePrefab();
-        if ((object?)prefab == null)
-        {
-            return null;
-        }
-
-        ConfigurePrefab(prefab, objectDb, configureBuildRequirements);
+        ConfigurePrefab(prefab, objectDb, initializing);
         if ((object?)ZNetScene.instance != null)
         {
             RegisterWithZNetScene(ZNetScene.instance, prefab);
         }
 
         FeedAutoFeedSystem.RefreshRegisteredContainerSizes();
-        return prefab;
+        // Layout providers snapshot Hammer membership before the deferred refresh.
+        RegisterWithHammer(objectDb, prefab);
     }
 
     internal static bool IsFeedBarrel(Container? container)
@@ -90,63 +79,93 @@ internal static class FeedBarrelSystem
 
     private static GameObject? EnsurePrefab()
     {
-        if ((object?)_prefab != null)
-        {
-            return _prefab;
-        }
+        if (_prefab) return _prefab;
+        if (!ZNetScene.instance) return null;
 
         GameObject? existing = FindScenePrefab(PrefabName);
-        if ((object?)existing != null)
-        {
-            _prefab = existing;
-            return _prefab;
-        }
+        if (existing) return _prefab = existing;
 
-        GameObject? source = FindScenePrefab(SourcePrefabName);
-        if ((object?)source == null)
+        bool visuals = SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null &&
+                       !(ZNet.instance && ZNet.instance.IsDedicated());
+        AssetBundle? bundle = null;
+        GameObject? prefab = null;
+        try
         {
+            using Stream stream = typeof(FeedBarrelSystem).Assembly.GetManifestResourceStream("FeedLikeGrandma.ElderBarrel")
+                ?? throw new InvalidDataException("Missing Feed Barrel bundle.");
+            using MemoryStream data = new();
+            stream.CopyTo(data);
+            bundle = AssetBundle.LoadFromMemory(data.ToArray());
+            if (!bundle) throw new InvalidDataException("Invalid Feed Barrel bundle.");
+
+            var source = bundle!.LoadAsset<GameObject>(visuals ? "flg_feedbarrel" : "flg_feedbarrel_server");
+            if (!source || source.name != PrefabName || !source.GetComponent<ZNetView>() ||
+                !source.GetComponent<Piece>() || !source.GetComponent<Container>() ||
+                !source.TryGetComponent(out WearNTear wear) || !wear.m_new || !wear.m_new.GetComponent<BoxCollider>())
+                throw new InvalidDataException("Incomplete Feed Barrel prefab.");
+
+            // Keep ZNetView and Container dormant until the game spawns a real instance.
+            prefab = UnityEngine.Object.Instantiate(source, EnsurePrefabContainer().transform);
+            prefab.name = PrefabName;
+            var piece = prefab.GetComponent<Piece>();
+            var container = prefab.GetComponent<Container>();
+            wear = prefab.GetComponent<WearNTear>();
+            piece.m_placeEffect = Effects("vfx_Place_chest", "sfx_build_hammer_wood");
+            container.m_openEffects = Effects("sfx_chest_open");
+            container.m_closeEffects = Effects("sfx_chest_close");
+            wear.m_hitEffect = Effects("vfx_SawDust");
+            wear.m_destroyedEffect = Effects("vfx_SawDust", "sfx_wood_destroyed");
+
+            _spiritIcon = piece.m_icon;
+            _plainIcon = bundle.LoadAsset<Sprite>("plainIcon");
+            if (visuals)
+            {
+                _spirit = wear.m_new.GetComponent<MeshRenderer>().sharedMaterial;
+                _wood = bundle.LoadAsset<Material>("wood");
+                // Resolve the shared inventory artwork once, without depending on a donor chest.
+                container.m_bkg = Resources.FindObjectsOfTypeAll<Sprite>().FirstOrDefault(s => s && s.name == "chest_blue_bkg");
+                prefab.AddComponent<FeedBarrelDisplay>();
+            }
+            return _prefab = prefab;
+        }
+        catch (Exception ex)
+        {
+            if (prefab) UnityEngine.Object.Destroy(prefab);
+            FeedLikeGrandmaPlugin.Log.LogError($"Failed to load {PrefabName}: {ex}");
             return null;
         }
-
-        GameObject prefab = UnityEngine.Object.Instantiate(source, EnsurePrefabContainer().transform);
-        prefab.name = PrefabName;
-
-        if ((object?)prefab.GetComponent<Piece>() == null ||
-            (object?)prefab.GetComponent<Container>() == null ||
-            (object?)prefab.GetComponent<ZNetView>() == null)
+        finally
         {
-            FeedLikeGrandmaPlugin.Log.LogWarning($"Could not create {PrefabName}: {SourcePrefabName} did not have the expected Piece, Container, and ZNetView components.");
-            UnityEngine.Object.Destroy(prefab);
-            return null;
+            if (bundle) bundle!.Unload(false);
         }
-
-        InstallTrough(prefab);
-        _prefab = prefab;
-        return _prefab;
     }
 
-    private static void ConfigurePrefab(
-        GameObject prefab,
-        ObjectDB? objectDb,
-        bool configureBuildRequirements)
+    private static EffectList Effects(params string[] names)
+    {
+        return new EffectList
+        {
+            m_effectPrefabs = names.Select(FindScenePrefab).Where(fx => fx)
+                .Select(fx => new EffectList.EffectData { m_prefab = fx, m_childTransform = "" }).ToArray()
+        };
+    }
+
+    private static void ConfigurePrefab(GameObject prefab, ObjectDB? objectDb, bool initializing)
     {
         Piece? piece = prefab.GetComponent<Piece>();
         if ((object?)piece != null)
         {
-            bool enabled = IsEnabled;
             piece.m_name = FeedLocalization.FeedBarrelNameToken;
             piece.m_description = FeedLocalization.FeedBarrelDescriptionToken;
-            piece.m_enabled = enabled;
-            piece.m_category = Piece.PieceCategory.Misc;
             Sprite? icon = UseEctoplasm ? _spiritIcon : _plainIcon;
             if (icon) piece.m_icon = icon;
 
-            if (configureBuildRequirements && (object?)objectDb != null)
-            {
-                piece.m_resources = enabled
-                    ? BuildRequirements(objectDb, FeedLikeGrandmaPlugin.FeedBarrelRecipe.Value).ToArray()
-                    : Array.Empty<Piece.Requirement>();
-            }
+            // The station and ingredients must be the live world's registered objects.
+            if (!piece.m_craftingStation)
+                piece.m_craftingStation = FindScenePrefab("piece_workbench")?.GetComponent<CraftingStation>();
+            var requirements = (object?)objectDb == null ? null
+                : BuildRequirements(objectDb, FeedLikeGrandmaPlugin.FeedBarrelRecipe.Value, initializing);
+            piece.m_enabled = IsEnabled && piece.m_craftingStation && requirements != null;
+            piece.m_resources = requirements ?? Array.Empty<Piece.Requirement>();
         }
 
         Container? container = prefab.GetComponent<Container>();
@@ -186,78 +205,6 @@ internal static class FeedBarrelSystem
 
     private static bool UseEctoplasm =>
         FeedLikeGrandmaPlugin.FeedBarrelMaterialStyle.Value == FeedLikeGrandmaPlugin.FeedBarrelMaterial.Ectoplasm;
-
-    private static void InstallTrough(GameObject prefab)
-    {
-        AssetBundle? bundle = null;
-        try
-        {
-            // Only replace the inactive clone's shell. Keep its existing ZNetView,
-            // Piece, Container, build rules, access checks, sounds and damage policy.
-            var wear = prefab.GetComponent<WearNTear>();
-            var container = prefab.GetComponent<Container>();
-            var collider = prefab.transform.Find("collider");
-            if (!wear || !wear.m_new || wear.m_new.transform.parent != prefab.transform ||
-                wear.m_new != wear.m_worn || wear.m_new != wear.m_broken ||
-                !collider || !collider.GetComponent<Collider>())
-                throw new InvalidDataException("Unexpected barrel hierarchy.");
-
-            using Stream stream = typeof(FeedBarrelSystem).Assembly.GetManifestResourceStream("FeedLikeGrandma.ElderBarrel")
-                ?? throw new InvalidDataException("Missing trough bundle.");
-            using MemoryStream data = new();
-            stream.CopyTo(data);
-            bundle = AssetBundle.LoadFromMemory(data.ToArray());
-            if (!bundle) throw new InvalidDataException("Invalid trough bundle.");
-            bool visuals = SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null &&
-                           !(ZNet.instance && ZNet.instance.IsDedicated());
-            var model = bundle!.LoadAsset<GameObject>(visuals ? "trough" : "body");
-            if (!model || !model.GetComponent<BoxCollider>())
-                throw new InvalidDataException("Missing trough body.");
-
-            var icon = bundle.LoadAsset<Sprite>("icon");
-            var plain = bundle.LoadAsset<Sprite>("plainIcon");
-            var spirit = visuals ? model.GetComponent<MeshRenderer>()?.sharedMaterial : null;
-            var wood = visuals ? bundle.LoadAsset<Material>("wood") : null;
-            if (!icon || !plain || (visuals && (!spirit || !wood || !model.GetComponent<MeshFilter>()?.sharedMesh)))
-                throw new InvalidDataException("Incomplete trough visuals.");
-
-            var body = UnityEngine.Object.Instantiate(model, prefab.transform, false);
-            body.name = "New";
-            body.layer = collider.gameObject.layer;
-            // WearNTear controls the snow level. Its lid mesh displaces vertices
-            // in local Y, so fit both its footprint and its depth to the tray.
-            if (wear.m_snow && wear.m_snow.transform.parent == prefab.transform)
-            {
-                var snow = wear.m_snow.transform;
-                var bounds = wear.m_snow.localBounds;
-                if (bounds.size.x > 0 && bounds.size.z > 0)
-                {
-                    snow.localScale = new Vector3(1.54f / bounds.size.x, .22f, .93f / bounds.size.z);
-                    snow.localPosition = Vector3.up * (BedHeight - .006f) - Vector3.Scale(bounds.center, snow.localScale);
-                }
-            }
-            var previous = wear.m_new;
-            wear.m_new = wear.m_worn = wear.m_broken = body;
-            // Fragment only the timber, never the decorations or their displayed food.
-            wear.m_fragmentRoots = new[] { body };
-            container.m_open = container.m_closed = null;
-            UnityEngine.Object.DestroyImmediate(previous);
-            UnityEngine.Object.DestroyImmediate(collider.gameObject);
-            _spiritIcon = icon;
-            _plainIcon = plain;
-            _spirit = spirit;
-            _wood = wood;
-            if (visuals) prefab.AddComponent<FeedBarrelDisplay>();
-        }
-        catch (Exception ex)
-        {
-            FeedLikeGrandmaPlugin.Log.LogWarning($"Could not install {PrefabName} model. Keeping the storage barrel. {ex}");
-        }
-        finally
-        {
-            if (bundle) bundle!.Unload(false);
-        }
-    }
 
     private static void GetConfiguredContainerSize(out int columns, out int rows)
     {
@@ -335,13 +282,14 @@ internal static class FeedBarrelSystem
         }
     }
 
-    private static IEnumerable<Piece.Requirement> BuildRequirements(ObjectDB objectDb, string recipeText)
+    private static Piece.Requirement[]? BuildRequirements(ObjectDB objectDb, string recipeText, bool initializing)
     {
         if (string.IsNullOrWhiteSpace(recipeText))
         {
-            yield break;
+            return Array.Empty<Piece.Requirement>();
         }
 
+        var requirements = new List<Piece.Requirement>();
         foreach (string rawPart in recipeText.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
         {
             string[] itemAndAmount = rawPart.Trim().Split(new[] { ':' }, StringSplitOptions.RemoveEmptyEntries);
@@ -362,18 +310,21 @@ internal static class FeedBarrelSystem
             ItemDrop? itemDrop = itemPrefab == null ? null : itemPrefab.GetComponent<ItemDrop>();
             if ((object?)itemDrop == null)
             {
+                // ObjectDB can still be incomplete. Retry after all providers have registered.
+                if (initializing) return null;
                 FeedLikeGrandmaPlugin.Log.LogWarning($"{PrefabName} build ingredient '{itemName}' was not found.");
                 continue;
             }
 
-            yield return new Piece.Requirement
+            requirements.Add(new Piece.Requirement
             {
                 m_resItem = itemDrop,
                 m_amount = amount,
                 m_amountPerLevel = 0,
                 m_recover = true
-            };
+            });
         }
+        return requirements.ToArray();
     }
 
     private static GameObject? FindItemPrefab(ObjectDB objectDb, string itemName)

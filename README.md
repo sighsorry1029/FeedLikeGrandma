@@ -9,7 +9,7 @@ Hand-feed wild creatures to tame them, help their young grow, and raise the leve
 
 | Feed Barrel | Taming Orb |
 | --- | --- |
-| <a href="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png"><img src="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png" alt="Feed Barrel selected in the Hammer build menu" width="320"></a><br>Build a barrel from the Hammer’s Misc tab. | <a href="https://i.ibb.co/MxZKWv63/tamingorb.gif"><img src="https://i.ibb.co/MxZKWv63/tamingorb.gif" alt="A player capturing and releasing a tame" width="320"></a><br>Each orb carries one tame with its level, health, and inventory. |
+| <a href="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png"><img src="https://i.ibb.co/9mjyJdDP/feedbarrel-craft.png" alt="Feed Barrel selected in the Hammer build menu" width="320"></a><br>Find the barrel under Misc, Storage, or Food in the Hammer menu. | <a href="https://i.ibb.co/MxZKWv63/tamingorb.gif"><img src="https://i.ibb.co/MxZKWv63/tamingorb.gif" alt="A player capturing and releasing a tame" width="320"></a><br>Each orb carries one tame with its level, health, and inventory. |
 | <a href="https://i.ibb.co/nq2MNX2m/autofeed.gif"><img src="https://i.ibb.co/nq2MNX2m/autofeed.gif" alt="A creature walking to food beside a Feed Barrel" width="320"></a><br>Leave a clear path so hungry creatures can reach the food. | <a href="https://i.ibb.co/7dfbBWQb/tamingorbs.png"><img src="https://i.ibb.co/7dfbBWQb/tamingorbs.png" alt="Filled Taming Orbs with different creature icons" width="320"></a><br>The icon shows which creature is inside. |
 
 | BetterRiding dragons | Monstrum mounts |

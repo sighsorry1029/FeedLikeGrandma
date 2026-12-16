@@ -13,8 +13,8 @@ internal static IEnumerator Run(Action<string> log) {
     var wear=trough.GetComponent<WearNTear>();
     var snow=wear.m_snow;
     if(snow)log($"Snow {snow.name} pos={snow.transform.localPosition:F3} rot={snow.transform.localEulerAngles:F3} scale={snow.transform.localScale:F3} mesh={snow.GetComponent<MeshFilter>().sharedMesh.bounds} local={snow.localBounds} world={snow.bounds}");
-    // Vanilla WearNTear retains its own snow surface in headless mode.
-    if(!box || box.size.x<1.7f || trough.GetComponentsInChildren<Renderer>(true).Any(r=>r!=snow && r!=wear.m_snowWorn && r!=wear.m_snowBroken) ||
+    // WearNTear needs a snow surface to track accumulation even without graphics.
+    if(!box || box.size.x<1.7f || !snow || trough.GetComponentsInChildren<Renderer>(true).Any(r=>r!=snow) ||
        trough.GetComponent("FeedBarrelDisplay") || !trough.GetComponent<Container>())
         throw new Exception("Feed Barrel physics-only template failed");
     log("PASS Feed Barrel headless body "+box.size);

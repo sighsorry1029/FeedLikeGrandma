@@ -3,6 +3,7 @@ param(
     [string]$Project = "$env:LOCALAPPDATA\FeedLikeGrandma\Unity6000.0.61f1",
     [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe',
     [string]$Unity = 'C:\Program Files\Unity\Hub\Editor\6000.0.61f1\Editor\Unity.exe',
+    [string]$Managed = 'C:\Program Files (x86)\Steam\steamapps\common\Valheim\valheim_Data\Managed',
     [switch]$ModelOnly,
     [switch]$ReuseModel
 )
@@ -16,7 +17,7 @@ if (Test-Path -LiteralPath $lock) {
 if (!(Test-Path -LiteralPath $Project)) {
     New-Item -ItemType Directory -Path "$Project\ProjectSettings","$Project\Packages" | Out-Null
     'm_EditorVersion: 6000.0.61f1' | Set-Content -LiteralPath "$Project\ProjectSettings\ProjectVersion.txt" -Encoding Ascii
-    '{"dependencies":{"com.unity.modules.assetbundle":"1.0.0","com.unity.modules.physics":"1.0.0"}}' | Set-Content -LiteralPath "$Project\Packages\manifest.json" -Encoding Ascii
+    '{"dependencies":{}}' | Set-Content -LiteralPath "$Project\Packages\manifest.json" -Encoding Ascii
 }
 if (!(Select-String -LiteralPath "$Project\ProjectSettings\ProjectVersion.txt" -Pattern '^m_EditorVersion: 6000\.0\.61f1$')) {
     throw 'Unexpected Unity version.'
@@ -32,12 +33,37 @@ if (!$ReuseModel) {
     Write-Output "Editable scene $source\ElderBarrel.blend"
 }
 if ($ModelOnly) { return }
+# Only the local editor needs the original Unity behaviours and their dependencies.
+# The bundle lists prefabs and art explicitly. Never package the Managed DLLs.
+$manifestPath = Join-Path $Project 'Packages\manifest.json'
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$manifest.dependencies | Add-Member NoteProperty 'com.unity.ugui' '2.0.0' -Force
+foreach ($module in 'ai','animation','assetbundle','audio','cloth','imageconversion','imgui','jsonserialize',
+    'particlesystem','physics','physics2d','screencapture','tilemap','ui','uielements','unitywebrequest',
+    'unitywebrequesttexture','unitywebrequestwww','video','vr','xr') {
+    $manifest.dependencies | Add-Member NoteProperty "com.unity.modules.$module" '1.0.0' -Force
+}
+$manifest | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $manifestPath -Encoding Ascii
+$refs = New-Item -ItemType Directory -Path "$Project\Assets\ValheimReferences" -Force
+foreach ($name in 'assembly_valheim','assembly_googleanalytics','assembly_guiutils','assembly_postprocessing',
+    'assembly_sunshafts','assembly_utils','com.rlabrecque.steamworks.net','gui_framework','MagicaClothV2',
+    'Newtonsoft.Json','PlayFab','PlayFabParty','SoftReferenceableAssets','Splatform','Unity.Burst','Unity.Burst.Unsafe',
+    'Unity.Collections','Unity.Collections.LowLevel.ILSupport','Unity.InputSystem','Unity.Mathematics') {
+    $src = Join-Path $Managed "$name.dll"
+    $dst = Join-Path $refs.FullName "$name.dll"
+    if (!(Test-Path -LiteralPath $dst) -or (Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) {
+        Copy-Item -LiteralPath $src -Destination $dst
+    }
+}
 Copy-Item -LiteralPath "$PSScriptRoot\BuildElderBarrel.cs" -Destination "$art\Editor"
-Copy-Item -LiteralPath "$PSScriptRoot\Elder.shader","$source\ElderBarrel.fbx","$source\ElderIcon.png","$source\PlainIcon.png","$source\Elder.png" -Destination $art
-$arguments = @('-batchmode','-nographics','-quit','-projectPath',('"{0}"' -f $Project),'-executeMethod','BuildElderBarrel.Run','-logFile',('"{0}\unity.log"' -f $source))
+Copy-Item -LiteralPath "$PSScriptRoot\Elder.shader","$PSScriptRoot\Snow.shader","$source\ElderBarrel.fbx","$source\ElderIcon.png","$source\PlainIcon.png","$source\Elder.png" -Destination $art
+$arguments = @('-batchmode','-nographics','-quit','-disable-assembly-updater','-projectPath',('"{0}"' -f $Project),'-executeMethod','BuildElderBarrel.Run','-logFile',('"{0}\unity.log"' -f $source))
 $proc = Start-Process -FilePath $Unity -WindowStyle Hidden -PassThru -ArgumentList $arguments
 $proc.WaitForExit()
 $bundle = Join-Path $Project 'ElderOutput\flg_elder_barrel'
-if ($proc.ExitCode -or !(Test-Path -LiteralPath $bundle -PathType Leaf)) { throw "Unity failed. See $source\unity.log" }
+if ($proc.ExitCode -or !(Test-Path -LiteralPath $bundle -PathType Leaf) -or
+    !(Select-String -LiteralPath "$source\unity.log" -SimpleMatch 'Verified standalone Feed Barrel prefabs')) {
+    throw "Unity failed. See $source\unity.log"
+}
 Copy-Item -LiteralPath $bundle -Destination "$PSScriptRoot\..\..\assets\flg_elder_barrel" -Force
 Get-Item -LiteralPath $bundle | Select-Object FullName,Length

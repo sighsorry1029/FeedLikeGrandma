@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1
+
+- Fixed a Hammer menu issue that could leave the Feed Barrel visible only under **Show All**. You can now find it under **Misc**, **Storage**, and **Food**.
+- The Feed Barrel now registers before DataForge collects the Hammer layout. Existing custom layouts keep their assignments. If the barrel is still missing from a tab, the host can add `FLG_FeedBarrel` to that tab’s `pieces` list.
+- The Feed Barrel now uses its own bundled prefab with snow cover. With `Ectoplasm` selected, a faint green glow follows the growth rings at both ends. Choose `Default` for plain wood.
+- Updated the embedded ServerSync library to stop FeedLikeGrandma from leaving a temporary compression queue on the server after each player connection. Other mods with older copies may still leave queues behind.
+- For multiplayer, update the host or dedicated server and all clients to 1.3.1, then restart.
+
 ## 1.3.0
 
 - Removed the 4.5-second wait for Taming Orb captures and releases. Each action has its own visual and sound effects. You see and hear them immediately when you start a valid attempt. Nearby players get the effect once the server confirms success.

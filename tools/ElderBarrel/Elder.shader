@@ -21,7 +21,8 @@ Shader "FeedLikeGrandma/ElderBark"
         void surf(Input i, inout SurfaceOutputStandard o)
         {
             float2 p = i.uv_MainTex * 256;
-            half3 pigment = tex2D(_MainTex, i.uv_MainTex).rgb;
+            half4 atlas = tex2D(_MainTex, i.uv_MainTex);
+            half3 pigment = atlas.rgb;
             if (p.x > 188 && p.y > 188)
             {
                 // Only the inset and its thin side veins use this atlas tile.
@@ -33,6 +34,14 @@ Shader "FeedLikeGrandma/ElderBark"
                 pigment = lerp(half3(.074,.028,.009), gel * .29, _Spirit);
                 o.Emission = gel * _Spirit * half3(.90,1.36,1.12);
                 o.Smoothness = .43 * _Spirit;
+            }
+            else if (p.x < 90 && p.y > 162)
+            {
+                // End grain is baked into the same atlas. Keep the plain wood intact.
+                half sap = (1 - atlas.a) * _Spirit;
+                half flow = .86 + .14 * sin(.94 * _Time.y + p.x * .16 + p.y * .09);
+                pigment = lerp(pigment, half3(.024,.26,.15), sap);
+                o.Emission = half3(.045,.69,.43) * (sap * flow);
             }
             else if (p.x > 90 && p.x < 135 && p.y > 162 && p.y < 215)
             {

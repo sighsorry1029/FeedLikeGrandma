@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
 using UnityEngine;
@@ -7,6 +8,61 @@ using Object = UnityEngine.Object;
 
 internal static partial class OrbVisual
 {
+    internal static IEnumerator CheckHammer(Action<string> log)
+    {
+        var args = Environment.GetCommandLineArgs();
+        var player = Player.m_localPlayer;
+        var barrel = ZNetScene.instance.GetPrefab("FLG_FeedBarrel").GetComponent<Piece>();
+        var original = ZNetScene.instance.GetPrefab("piece_chest_barrel").GetComponent<Piece>();
+        log($"Hammer usage={barrel.m_usage}, category={barrel.m_category}, vanilla={original.m_usage}");
+        var cost = string.Join(",", barrel.m_resources.Select(r => r.m_resItem.name + ":" + r.m_amount));
+        log("Feed Barrel recipe=" + cost);
+        if (cost != "BarrelRings:1,Ectoplasm:3,RoundLog:6,ElderBark:9")
+            throw new Exception("Unexpected Feed Barrel recipe");
+        AccessTools.Method(typeof(Player), "AddKnownPiece").Invoke(player, new object[] { barrel });
+        var hammer = ObjectDB.instance.GetItemPrefab("Hammer");
+        var item = hammer.GetComponent<ItemDrop>().m_itemData.Clone();
+        item.m_dropPrefab = hammer;
+        item.m_durability = item.GetMaxDurability();
+        if (!player.GetInventory().AddItem(item) || !player.EquipItem(item) || !player.GetBuildTool())
+            throw new Exception("Could not equip Hammer");
+        AccessTools.Method(typeof(Player), "UpdateAvailablePiecesList").Invoke(player, null);
+        yield return null;
+        var ui = Hud.instance.m_buildUi;
+        ui.OpenBuildMenu();
+        try
+        {
+            ui.SelectPieceList(0);
+            var list = ((List<IPieceList>)AccessTools.Field(typeof(BuildUi), "m_pieceLists").GetValue(ui))[0];
+            log("Hammer provider=" + list.GetType().FullName);
+            if (args.Contains("-withDataForge") &&
+                (list.GetType().FullName != "DataForge.HammerLayoutView" ||
+                 !(bool)AccessTools.Field(list.GetType(), "active").GetValue(list)))
+                throw new Exception("DataForge layout is not active");
+
+            var rows = (List<BuildUiTagButton>)AccessTools.Field(typeof(BuildUi), "m_tagButtons").GetValue(ui);
+            var buttons = (List<BuildUiPieceButton>)AccessTools.Field(typeof(BuildUi), "m_pieceButtons").GetValue(ui);
+            var select = AccessTools.Method(typeof(BuildUi), "OnSelectTag");
+            var selected = AccessTools.Field(typeof(BuildUi), "m_currentTagId");
+            bool ShowsBarrel(int id)
+            {
+                select.Invoke(ui, new object[] { id });
+                int count = buttons.Count(b => b.gameObject.activeInHierarchy && b.Piece == barrel);
+                if ((int)selected.GetValue(ui) != id || count > 1)
+                    throw new Exception($"Invalid selection or duplicate Feed Barrel for tag {id}");
+                return count == 1;
+            }
+            if (!ShowsBarrel(-1)) throw new Exception("Feed Barrel missing from Show All");
+            var tags = rows.Where(r => ShowsBarrel(r.m_tagId))
+                .Select(r => r.m_displayName.Replace("$tag_", "")).OrderBy(t => t, StringComparer.Ordinal).ToArray();
+            log("Feed Barrel tags=" + string.Join(",", tags));
+            var expected = args[Array.IndexOf(args, "-barrelTags") + 1];
+            if (!tags.SequenceEqual(expected.Split(',').OrderBy(t => t, StringComparer.Ordinal)))
+                throw new Exception("Expected Feed Barrel tags " + expected);
+        }
+        finally { ui.Close(); }
+    }
+
     static IEnumerator CheckBarrel(Action<string> log, Vector3 site)
     {
         void Check(bool ok, string reason)
@@ -29,6 +85,18 @@ internal static partial class OrbVisual
         var body = instance.GetComponentInChildren<MeshRenderer>();
         var box = instance.GetComponentInChildren<BoxCollider>();
         var wear = instance.GetComponent<WearNTear>();
+        Check(view.m_persistent && view.m_type == ZDO.ObjectType.Solid &&
+              view.GetZDO().GetPrefab() == "FLG_FeedBarrel".GetStableHashCode() &&
+              container.m_checkGuardStone && container.m_privacy == Container.PrivacySetting.Public &&
+              container.m_bkg && container.m_bkg.name == "chest_blue_bkg", "Persistence or access settings");
+        Check(wear.m_health == 200 && !wear.m_noRoofWear && !wear.m_supports && wear.m_snow &&
+              wear.m_materialType == WearNTear.MaterialType.Iron && piece.m_craftingStation &&
+              piece.m_craftingStation.name == "piece_workbench" && piece.m_enabled &&
+              piece.m_noInWater && piece.m_noClipping && piece.m_notOnTiltingSurface, "Placement, station or wear");
+        var effects = new[] {piece.m_placeEffect, container.m_openEffects, container.m_closeEffects, wear.m_hitEffect, wear.m_destroyedEffect};
+        Check(effects.SelectMany(list => list.m_effectPrefabs).Select(e => e.m_prefab.name).SequenceEqual(new[] {
+            "vfx_Place_chest","sfx_build_hammer_wood","sfx_chest_open","sfx_chest_close","vfx_SawDust","vfx_SawDust","sfx_wood_destroyed"
+        }), "Missing shared effects");
         yield return new WaitForSeconds(1.3f);
         log($"Feed Barrel {site} body={body?.name} material={body?.sharedMaterial?.name} box={box?.size} creator={piece.GetCreator()}");
         Check(body && body.sharedMaterial.shader.isSupported && box && view.IsValid() && view.IsOwner() &&
@@ -46,6 +114,8 @@ internal static partial class OrbVisual
         var savedStyle = style.BoxedValue;
         var savedRows = rows.BoxedValue;
         Shot("barrel-empty",from,target,33);
+        var end = site + new Vector3(2.65f,1.13f,-.36f);
+        Shot("barrel-end",end,site+new Vector3(.58f,.46f,0),36);
         if (wear.m_snow)
         {
             var amount = wear.m_snowBuildup;
@@ -56,7 +126,7 @@ internal static partial class OrbVisual
             Shot("barrel-snow",from,target,33);
             wear.m_snowBuildup = amount;
             wear.UpdateSnowVisual();
-            log("PASS vanilla snow surface enabled and restored");
+            log("PASS snow surface enabled and restored");
         }
         void Stock(params string[] rows)
         {
@@ -68,8 +138,24 @@ internal static partial class OrbVisual
                 Check(food && source.AddItem(food,1) && inv.MoveItemToThis(source,source.GetItemAt(0,0),1,i%6,i/6),"Add food "+i);
             }
         }
-        Stock("Fish1","RawMeat","Carrot");
+        var previous = System.IO.Path.Combine(output, "previous-items.dat");
+        if (System.IO.File.Exists(previous))
+        {
+            var bytes = System.IO.File.ReadAllBytes(previous);
+            view.GetZDO().Set(ZDOVars.s_items, bytes);
+            Check((bool)AccessTools.Method(typeof(Container),"Load").Invoke(container,null), "Load saved items");
+            var foods = new[] { "Fish1", "RawMeat", "Carrot" };
+            for(int i=0;i<12;i++)
+            {
+                var stack = inv.GetItemAt(i%6,i/6);
+                Check(stack?.m_dropPrefab.name == foods[i/4] && stack.m_stack == 1, "Saved stack " + i);
+            }
+            Check(bytes.SequenceEqual(view.GetZDO().GetByteArray(ZDOVars.s_items)), "Restore rewrote saved data");
+            log("PASS restored all 12 saved slots from previous build");
+        }
+        else Stock("Fish1","RawMeat","Carrot");
         var original = view.GetZDO().GetByteArray(ZDOVars.s_items).ToArray();
+        System.IO.File.WriteAllBytes(System.IO.Path.Combine(output, "barrel-items.dat"), original);
         yield return new WaitForSeconds(1.3f);
         var display = instance.transform.Find("FeedDisplay");
         Check(display && display.gameObject.activeInHierarchy, "No display");
@@ -104,6 +190,7 @@ internal static partial class OrbVisual
         yield return new WaitForSeconds(.8f);
         log("Mix "+string.Join(", ",display.Cast<Transform>().Select(t=>t.name)));
         Shot("barrel-mixed",from,target,33);
+        Shot("barrel-end-full",site+new Vector3(-2.62f,1.69f,.57f),site+new Vector3(-.36f,.48f,0),35);
         Shot("barrel-food",site+new Vector3(1.24f,2.25f,-2.14f),target+Vector3.up*.09f,35);
         Check(display.childCount==12, "Mixed food, including non-attach visuals");
         try
@@ -118,6 +205,7 @@ internal static partial class OrbVisual
             Check(inv.NrOfItems()==13 && display.childCount==12 && !display.Cast<Transform>().Any(t=>t.name.StartsWith("Thistle")),
                 "Display cap changed storage or order");
             Shot("barrel-plain",from,target,33);
+            Shot("barrel-end-plain",end,site+new Vector3(.58f,.46f,0),36);
             Check(inv.RemoveOneItem(inv.GetItemAt(0,0)),"Remove first slot");
             yield return new WaitForSeconds(.85f);
             Check(display.childCount==12 && display.Cast<Transform>().Any(t=>t.name.StartsWith("Thistle")),"Next stack not displayed");
@@ -173,5 +261,17 @@ internal static partial class OrbVisual
         Check(display.childCount==1 && display.gameObject.activeInHierarchy,"Partial stack disappeared");
         Shot("barrel-boar",site+new Vector3(1.95f,1.7f,-3.55f),target+Vector3.right*.72f,38);
         log("PASS hungry tame ate exactly one world drop, partial stack remains visible");
+
+        var before = new HashSet<ItemDrop>(Object.FindObjectsByType<ItemDrop>(FindObjectsSortMode.None));
+        wear.Remove();
+        yield return new WaitForSeconds(.35f);
+        var returned = Object.FindObjectsByType<ItemDrop>(FindObjectsSortMode.None)
+            .Where(d => !before.Contains(d) && Vector3.Distance(site,d.transform.position) < 3)
+            .GroupBy(d => Utils.GetPrefabName(d.gameObject))
+            .ToDictionary(g => g.Key, g => g.Sum(d => d.m_itemData.m_stack));
+        log("Removed barrel dropped " + string.Join(", ", returned.Select(d => d.Key + "=" + d.Value)));
+        Check(!instance && returned.Count == 5 && returned["Carrot"] == 1 && returned["BarrelRings"] == 1 &&
+              returned["RoundLog"] == 6 && returned["ElderBark"] == 9 && returned["Ectoplasm"] == 3,
+              "Contents or build cost not returned once");
     }
 }

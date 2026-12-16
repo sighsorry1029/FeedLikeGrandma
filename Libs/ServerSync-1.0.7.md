@@ -1,4 +1,6 @@
-# Embedded ServerSync baseline
+# Historical ServerSync baseline for Valheim 1.0.7
+
+See the [1.0.32 baseline](ServerSync-1.0.32.md) for the replacement DLL and its verification.
 
 `ServerSync.dll` is vendored from the reviewed common baseline `valheim-1.0.7-r1` under `C:/Users/blizz/.codex/references/valheim/integrations/serversync/versions/valheim-1.0.7-r1`.
 
