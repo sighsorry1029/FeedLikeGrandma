@@ -37,7 +37,7 @@ internal enum RuntimeRefreshFlags
 public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
 {
     internal const string ModName = "FeedLikeGrandma";
-    internal const string ModVersion = "1.3.1";
+    internal const string ModVersion = "1.3.2";
     internal const string Author = "sighsorry";
     private const string ModGuid = $"{Author}.{ModName}";
     private static readonly string ConfigFileName = $"{ModGuid}.cfg";
@@ -61,6 +61,7 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
 
     internal static ConfigEntry<Toggle> ServerConfigLocked = null!;
     internal static ConfigEntry<Toggle> ShowFeedingHelp = null!;
+    internal static ConfigEntry<Toggle> ShowTamingOrbCenterMessages = null!;
     internal static ConfigEntry<int> MaxItemsPerFeed = null!;
     internal static ConfigEntry<float> FeedCooldownSeconds = null!;
     internal static ConfigEntry<LevelUpLimit> LevelUpLimitMode = null!;
@@ -332,6 +333,10 @@ public sealed class FeedLikeGrandmaPlugin : BaseUnityPlugin
 
         ShowFeedingHelp = config(general, "Show Feeding Help", Toggle.On,
             "If on, shows a brief hotbar feeding instruction below creature progress while food icons are visible.", synchronizedSetting: false, order: 995);
+
+        ShowTamingOrbCenterMessages = config(general, "Show Taming Orb Center Messages", Toggle.On,
+            "Show capture and release confirmations, cooldown and retry notices in the center of your screen. Errors, rejection reasons and recovery messages stay visible.",
+            synchronizedSetting: false, order: 994);
 
         HorizontalProcreationLimit = config(general, "Horizontal Procreation Limit", Toggle.On,
             "If on, breeding total limits count adults and offspring by horizontal XZ distance, preventing vertical breeder limit bypasses.", order: 990);

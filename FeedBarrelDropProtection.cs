@@ -285,8 +285,8 @@ internal static class FeedBarrelDropProtection
         Patches? patches = _target == null ? null : Harmony.GetPatchInfo(_target);
         try
         {
-            // GetCurrentInstructions does not include wrapper callbacks. The Epic
-            // replacement has its own verified guard; all other wrappers still fail.
+            // GetCurrentInstructions excludes wrapper callbacks. Verify the active
+            // prefixes and their order separately from the vanilla stack guard.
             if (patches == null || patches.Postfixes.Count != 0 ||
                 patches.Finalizers.Count != 0 || patches.ILManipulators.Count != 0 ||
                 patches.Transpilers.Count(patch => patch.owner == HarmonyId) != 1 ||

@@ -1,5 +1,19 @@
 # Regression checks
 
+## NPCGoesLive and Feed Barrel ground stacking
+
+Build `tests/AzuCompatibilityChecks.csproj` in Debug and use the original game Mono runtime.
+
+```text
+python tests/run_azu_mono.py <game> <FLG.dll> <NPCGoesLive.dll> <BepInEx-core> "compose:npc-first:<ItemDataManager-host.dll>"
+python tests/run_azu_mono.py <game> <FLG.dll> <NPCGoesLive.dll> <BepInEx-core> "compose:npc-epic:<EpicLoot.dll>"
+```
+
+`npc-last` registers the NPC prefix late. Replace `npc-first` with `npc-rebuilt`,
+`npc-changed` or `npc-wrapped` to check identity-only changes, a changed veto
+radius or another patch on the veto itself. These isolated checks inspect
+Harmony composition. Use [OrbWorld](../GameTest/Orb/README-KO.md) for live dispensing.
+
 ## Structural refactoring (2026-11-21)
 
 The starting main HEAD was `375f018`; the requested pre-change checkpoint is

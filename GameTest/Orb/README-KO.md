@@ -9,11 +9,16 @@ FeedLikeGrandma 폴더에서 실행한다. 기본 입력은 `bin\Debug\FeedLikeG
 .\GameTest\Run.ps1 -Scenario OrbWorld
 .\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Effects = $true }
 .\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Barrel = $true }
+.\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Barrel = $true; NpcGoesLiveDll = $npcDll; ItemDataManagerHostDll = $craftyBoxesDll }
 .\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Hammer = $true }
 .\GameTest\Run.ps1 -Scenario OrbWorld -Options @{ Hammer = $true; DataForgeDll = '..\dataforge\bin\Release\DataForge.dll' }
 ```
 
 각 실행은 별도 월드를 만든다. 같은 프로젝트에서 여러 모드를 시험할 때는 한 번에 하나씩 실행한다. 직접 실행하려면 `.\GameTest\Orb\Run.ps1`, `.\GameTest\Orb\Run.ps1 -Headless`, `.\GameTest\Orb\Run.ps1 -Effects`를 사용한다.
+
+먹이통 호환 검사에서는 `$npcDll`과 `$craftyBoxesDll`에 각각 NPCGoesLive와 ItemDataManager를 내장한 모드 DLL의 절대 경로를 지정한다. ItemDataManager를 지정하면 당근 사본으로 `ItemExtensions.Data`를 호출해 첫 조회 때 등록되는 패치도 활성화한다. 지정한 모드의 `AutoStackItems` 패치가 실제로 등록됐는지 확인한 뒤 멧돼지 급식을 검사한다.
+
+`Effects`에서는 구슬 중앙 문구를 실행 중에 끄고 다시 켜서 성공·대기 안내와 실패·복구 안내가 구분되는지도 검사한다.
 
 | 실행 옵션 | 확인하는 내용 |
 | --- | --- |

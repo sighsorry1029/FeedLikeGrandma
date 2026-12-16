@@ -185,7 +185,7 @@ internal static partial class TamingOrbSystem
             !capture.Request.RequesterId.Equals(player.GetZDOID())) ClientCaptureTransactions.Remove(pending.TransactionId);
         if (ClientCaptureTransactions.ContainsKey(pending.TransactionId) || ClientReleaseTransactions.ContainsKey(pending.TransactionId))
         {
-            FeedLocalization.Message(player, "$flg_taming_orb_pending");
+            FeedLocalization.Message(player, FeedLocalization.OrbPendingToken);
             return true;
         }
         if (ZRoutedRpc.instance == null || ZRoutedRpc.instance.GetServerPeerID() == 0L) return true;

@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Security.Cryptography;
-using System.Text;
 using HarmonyLib;
 
 namespace FeedLikeGrandma;
@@ -263,25 +261,9 @@ internal static class FeedItemDataStackCompatibility
             "ItemDataManager inventory Harmony binding");
     }
 
-    private static void MatchWithExceptionFlow(MethodInfo method, string expected)
-    {
-        List<CodeInstruction> code = PatchProcessor.GetOriginalInstructions(method);
-        // Preserve finally/catch boundaries in a separate normalized component;
-        // the Epic fingerprint's deliberate no-EH requirement stays unchanged.
-        var body = code.Select(instruction => new CodeInstruction(instruction)
-            { blocks = new List<ExceptionBlock>() }).ToList();
-        var normalized = new StringBuilder(FeedEpicLootStackCompatibility.Fingerprint(body)).Append('\n');
-        int ordinal = 0;
-        foreach (CodeInstruction instruction in code)
-        {
-            foreach (ExceptionBlock block in instruction.blocks)
-                normalized.Append(ordinal).Append(':').Append(block.blockType).Append(':').Append(block.catchType?.FullName ?? "").Append('\n');
-            if (instruction.opcode != OpCodes.Nop) ordinal++;
-        }
-        using SHA256 sha = SHA256.Create();
-        Require(BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(normalized.ToString()))).Replace("-", "") == expected,
-            "unrecognized relevant method/exception flow " + method.DeclaringType?.FullName + "." + method.Name);
-    }
+    private static void MatchWithExceptionFlow(MethodInfo method, string expected) => Require(
+        FeedEpicLootStackCompatibility.FingerprintWithExceptionFlow(method) == expected,
+        "unrecognized relevant method/exception flow " + method.DeclaringType?.FullName + "." + method.Name);
 
     private static bool SameData(Dictionary<string, string>? actual, Dictionary<string, string> expected)
     {

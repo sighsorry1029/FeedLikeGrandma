@@ -14,9 +14,15 @@ internal static class OrbEffects
     private const string Observer = "FLG_OrbEffect_v1";
     private static string held;
     private static int attempts, notifications, requests;
+    private static int centerMessages;
     private static GameObject firstFx;
     private static Transform Root => GameObject.Find("FLG Orb Effects")?.transform;
     private static int Active => Root ? Root.childCount : 0;
+
+    private static void ObserveMessage(MessageHud.MessageType __0)
+    {
+        if (__0 == MessageHud.MessageType.Center) centerMessages++;
+    }
 
     private static bool ObserveRpc(string __2)
     {
@@ -78,11 +84,40 @@ internal static class OrbEffects
         var hook = new Harmony("local.FLG.OrbEffects");
         var send = AccessTools.Method(typeof(ZRoutedRpc), "InvokeRoutedRPC",
             new[] { typeof(long), typeof(ZDOID), typeof(string), typeof(object[]) });
-        hook.Patch(send, prefix: new HarmonyMethod(typeof(OrbEffects), nameof(ObserveRpc)));
+        var config = BepInEx.Bootstrap.Chainloader.PluginInfos["sighsorry.FeedLikeGrandma"].Instance.Config;
+        var notices = config[new BepInEx.Configuration.ConfigDefinition("01 - General", "Show Taming Orb Center Messages")];
+        var saved = notices.BoxedValue;
+        var notify = AccessTools.Method(AccessTools.TypeByName("FeedLikeGrandma.FeedLocalization"), "Message");
+        var response = AccessTools.Method(system, "ShowOrbRejection");
+        void Notify(string token) => notify.Invoke(null, new object[] { player, token, new object[] { "Wolf" } });
+        void Reply(string text) => response.Invoke(null, new object[] { player, text });
         try
         {
+            hook.Patch(send, prefix: new HarmonyMethod(typeof(OrbEffects), nameof(ObserveRpc)));
+            hook.Patch(AccessTools.Method(typeof(MessageHud), "ShowMessage"),
+                prefix: new HarmonyMethod(typeof(OrbEffects), nameof(ObserveMessage)));
+            Require(notices.DefaultValue.ToString() == "On", "Orb notices should default to On");
+            notices.BoxedValue = notices.DefaultValue;
+            centerMessages = 0;
+            Notify("$flg_taming_orb_captured");
+            Notify("$flg_taming_orb_released");
+            Reply("$flg_taming_orb_retry");
+            Reply("$flg_taming_orb_pending");
+            Require(centerMessages == 4, "Default confirmations or remote wait notices missing");
+            notices.BoxedValue = Enum.Parse(saved.GetType(), "Off");
+            Reply("$flg_taming_orb_retry");
+            Reply("$flg_taming_orb_pending");
+            Require(centerMessages == 4, "Remote wait notices still visible");
+            Notify("$flg_taming_orb_recovery_blocked");
+            Notify("$flg_taming_orb_recovered");
+            Notify("$flg_taming_orb_data_invalid");
+            Notify("$flg_feed_no_matching_item");
+            Reply("Unknown server reason");
+            Require(centerMessages == 9, "Recovery, error or non-Orb message suppressed");
+            log("PASS default On, remote waits, recovery, errors and unrelated messages");
             foreach (bool capture in new[] { true, false })
             {
+                centerMessages = 0;
                 var name = capture ? "capture" : "release";
                 held = capture ? Capture : Release;
                 attempts = 0;
@@ -117,6 +152,7 @@ internal static class OrbEffects
                 else other.UseItem(player, spare);
                 Require(requests == before && !Pending() && Filled() == capture,
                     name+" cooldown did not block the next action");
+                Require(centerMessages == 0, name+" pending, confirmation or cooldown shown while Off");
                 log(name+" +0.7s: no new request");
                 yield return new WaitForSecondsRealtime(.4f);
                 if (!capture)
@@ -132,8 +168,11 @@ internal static class OrbEffects
                     finally { zdo.SetPosition(position); }
                     Require(requests == before+1 && !spare.m_customData.ContainsKey("flg.tame.pending") &&
                         !spare.m_customData.ContainsKey("flg.tame.payload") && boar, "Expected a clean server rejection after cooldown");
+                    Require(centerMessages == 1, "Server rejection hidden while Off");
                     other.UseItem(player, spare);
                     Require(requests == before+1, "Rapid retry after rejection reached the server");
+                    Require(centerMessages == 1, "Rapid retry notice shown while Off");
+                    notices.BoxedValue = notices.DefaultValue;
                     yield return new WaitForSecondsRealtime(.35f);
                     other.UseItem(player, spare);
                     Require(requests == before+2, "Normal retry did not reach the server");
@@ -143,6 +182,8 @@ internal static class OrbEffects
                         yield return null;
                     Require(!boar && spare.m_customData.ContainsKey("flg.tame.payload") &&
                         !spare.m_customData.ContainsKey("flg.tame.pending"), "Retried capture did not commit");
+                    Require(centerMessages == 2, "Capture confirmation missing after switching back On");
+                    log("PASS Orb notices Off during capture/release, server rejection visible, On restored live");
                     log("PASS shared 1s cooldown, server rejection, rapid retry blocked and later capture");
                     yield return new WaitForSecondsRealtime(2.3f);
                 }
@@ -161,6 +202,10 @@ internal static class OrbEffects
             Require(Active == 0, "Observer effect survived cleanup");
             log("PASS immediate local capture & release, retry, rejection, cooldown, observer duplicate, cleanup");
         }
-        finally { hook.Unpatch(send, HarmonyPatchType.Prefix, hook.Id); }
+        finally
+        {
+            hook.UnpatchSelf();
+            notices.BoxedValue = saved;
+        }
     }
 }

@@ -17,6 +17,7 @@ internal static class FeedEpicLootStackCompatibility
 {
     private const string HarmonyId = "sighsorry.FeedLikeGrandma.EpicLootStacks";
     private const string EpicOwner = "randyknapp.mods.epicloot";
+    private const string NpcOwner = "sighsorry.NPCGoesLive";
     private const string FineOwner = "sighsorry.FineDining";
     private const string FineBridgeOwner = "sighsorry.FineDining.EpicLootStacks";
     private const string FineEntryOwner = FineBridgeOwner + ".Entry";
@@ -28,6 +29,7 @@ internal static class FeedEpicLootStackCompatibility
     private static readonly MethodInfo DataComposeMethod = typeof(FeedEpicLootStackCompatibility).GetMethod(nameof(ComposeItemData), Declared)!;
     private static readonly MethodInfo OriginalTarget = AccessTools.DeclaredMethod(typeof(ItemDrop), "AutoStackItems", Type.EmptyTypes);
     private static Harmony? _harmony;
+    private static MethodInfo? _npcPrefix;
     private static MethodInfo? _prefix, _filter, _fineOriginal, _fineTranspiler, _fineEntry, _fineClock, _compose, _fineDataCompose, _fineDataActive;
     private static MethodInfo[] _epicHelpers = Array.Empty<MethodInfo>();
     private static bool _composed, _validatedExpiry, _validatedFineData;
@@ -46,6 +48,9 @@ internal static class FeedEpicLootStackCompatibility
     private const string PrefixContract = "09BDA7EC447CECFF365BBAAAEECEE508B9E698A57123D74D4D16302FEEA9E8ED";
     private const string StacksContract = "B6C5B4EADEB0350D1986322450BFC704A185049CDE27F5D9F5593A9F255CA982";
     private const string RawContract = "D1499ABD5712E108C56D0A6659725797894024B7ADFC3FDF1B9C46E11355979C";
+    // Same read-only NPC veto compiled with and without optimization, including foreach cleanup.
+    private const string NpcGuardContract = "05D675B08869F2F67EA0EC58E3184D60C9298AAA96D6CB83A899088D5B20665B";
+    private const string NpcGuardDebugContract = "3250ED7F5AD6AC3B391402A5397A0CF4B9C6D3810406F16453FBE374CAF1002E";
 
     // Start may run before FineDining.Start; only that initialization call allows
     // its bridge to be pending. Every dispense requires the complete active route.
@@ -54,20 +59,24 @@ internal static class FeedEpicLootStackCompatibility
         Patch? epic = patches.Prefixes.SingleOrDefault(patch => patch.owner == EpicOwner);
         Patch? entry = patches.Prefixes.SingleOrDefault(patch => patch.owner == FineEntryOwner);
         MethodInfo? fine = patches.Transpilers.SingleOrDefault(patch => patch.owner == FineOwner)?.PatchMethod;
-        if (patches.Prefixes.Count == 0)
+        Patch? npc = patches.Prefixes.FirstOrDefault(patch => patch.owner == NpcOwner);
+        if (npc != null) ValidateNpcGuard(npc, epic, patches);
+        else _npcPrefix = null;
+        int otherPrefixes = patches.Prefixes.Count - (npc == null ? 0 : 1);
+        if (otherPrefixes == 0)
         {
             // Older FineDining has only a vanilla transpiler; it needs no EpicLoot
             // bridge. A newer build declaring the clock guard must install it.
             Require(fine?.DeclaringType?.Assembly.GetType("FineDining.ItemDropClockReadinessPatch") == null,
                 "missing FineDining clock guard");
             if (_prefix != null) Shutdown();
-            return false;
+            return npc != null;
         }
         RefreshFineBinding(fine);
         Patch[] clocks = patches.Prefixes.Where(patch => _fineClock != null && patch.PatchMethod == _fineClock).ToArray();
         Require(clocks.Length == (_fineClock == null ? 0 : 1), "missing or duplicated FineDining clock guard");
         if (clocks.Length != 0) ValidateFineClock(clocks[0], patches);
-        Require(patches.Prefixes.Count == (epic == null ? 0 : 1) + (entry == null ? 0 : 1) + clocks.Length,
+        Require(otherPrefixes == (epic == null ? 0 : 1) + (entry == null ? 0 : 1) + clocks.Length,
             "unrecognized AutoStackItems prefix");
         if (entry != null) ValidateFineEntry(entry);
         if (epic == null)
@@ -243,6 +252,34 @@ internal static class FeedEpicLootStackCompatibility
         _fineOriginal = fine;
     }
 
+    private static void ValidateNpcGuard(Patch npc, Patch? epic, Patches patches)
+    {
+        // This prefix only vetoes stacking within 4 m of a tagged work output.
+        // It never merges drops itself. Any replacement must see the veto first.
+        MethodInfo method = npc.PatchMethod;
+        Require(!npc.wrapTryCatch, "NPCGoesLive stack guard exception policy changed");
+        RequireUnpatched(method);
+        if (_npcPrefix != method)
+        {
+            Require(method.DeclaringType?.FullName == "ServerSyncModTemplate.Npcs.NpcWorkOutputAutoStack" &&
+                method.Name == "Prefix" && method.IsPrivate && HasSignature(method, typeof(bool), typeof(ItemDrop)),
+                "NPCGoesLive stack guard signature");
+            ParameterInfo arg = method.GetParameters()[0];
+            Require(arg.Name == "__instance" && !arg.IsDefined(typeof(HarmonyArgument), false) &&
+                !method.IsDefined(typeof(HarmonyArgument), false) && !method.DeclaringType!.IsDefined(typeof(HarmonyArgument), false),
+                "NPCGoesLive stack guard binding");
+            string body = FingerprintWithExceptionFlow(method);
+            Require(body == NpcGuardContract || body == NpcGuardDebugContract, "unrecognized NPCGoesLive stack guard");
+            _npcPrefix = method;
+        }
+        if (epic != null)
+        {
+            var order = PatchProcessor.GetSortedPatchMethods(OriginalTarget, patches.Prefixes.ToArray());
+            Require(order.IndexOf(method) >= 0 && order.IndexOf(method) < order.IndexOf(epic.PatchMethod),
+                "NPCGoesLive stack guard must run before EpicLoot");
+        }
+    }
+
     private static void ValidateFineEntry(Patch entry)
     {
         Require(_fineEntry != null && entry.PatchMethod == _fineEntry && !entry.wrapTryCatch &&
@@ -404,7 +441,7 @@ internal static class FeedEpicLootStackCompatibility
     internal static void Shutdown()
     {
         if (_harmony != null) { _routeRevision++; _harmony.UnpatchSelf(); }
-        _harmony = null; _prefix = null; _filter = null; _fineOriginal = null;
+        _harmony = null; _prefix = null; _npcPrefix = null; _filter = null; _fineOriginal = null;
         _fineTranspiler = null; _fineEntry = null; _fineClock = null; _compose = null; _fineDataCompose = null; _fineDataActive = null; _fineDataIsActive = null;
         _epicHelpers = Array.Empty<MethodInfo>(); _composed = false;
         _providers = Array.Empty<FeedItemDataStackCompatibility.Provider>(); _dataPatches = Array.Empty<Patch>();
@@ -442,7 +479,25 @@ internal static class FeedEpicLootStackCompatibility
         "unrecognized relevant method body " + method.DeclaringType?.FullName + "." + method.Name);
     private static void Require(bool condition, string reason)
     {
-        if (!condition) throw new InvalidOperationException("Unsupported EpicLoot Feed Barrel contract: " + reason);
+        if (!condition) throw new InvalidOperationException("Unsupported Feed Barrel stack contract: " + reason);
+    }
+
+    internal static string FingerprintWithExceptionFlow(MethodInfo method)
+    {
+        List<CodeInstruction> code = PatchProcessor.GetOriginalInstructions(method);
+        // Keep foreach/finally boundaries separate. EpicLoot's own checks still reject all EH.
+        var body = code.Select(instruction => new CodeInstruction(instruction)
+            { blocks = new List<ExceptionBlock>() }).ToList();
+        var normalized = new StringBuilder(Fingerprint(body)).Append('\n');
+        int ordinal = 0;
+        foreach (CodeInstruction instruction in code)
+        {
+            foreach (ExceptionBlock block in instruction.blocks)
+                normalized.Append(ordinal).Append(':').Append(block.blockType).Append(':').Append(block.catchType?.FullName ?? "").Append('\n');
+            if (instruction.opcode != OpCodes.Nop) ordinal++;
+        }
+        using SHA256 sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(normalized.ToString()))).Replace("-", "");
     }
 
     internal static string Fingerprint(List<CodeInstruction> code)

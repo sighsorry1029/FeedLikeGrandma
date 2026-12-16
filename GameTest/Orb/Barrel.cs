@@ -69,8 +69,28 @@ internal static partial class OrbVisual
         {
             if (!ok) throw new Exception(reason);
         }
-        var local = Player.m_localPlayer;
+        var args = Environment.GetCommandLineArgs();
         var db = ObjectDB.instance;
+        if (args.Contains("-withItemDataManager"))
+        {
+            // Some hosts defer patch registration until the first item data lookup.
+            var extensions = AccessTools.TypeByName("ItemDataManager.ItemExtensions");
+            var data = AccessTools.DeclaredMethod(extensions, "Data", new[] { typeof(ItemDrop.ItemData) });
+            var sample = db.GetItemPrefab("Carrot").GetComponent<ItemDrop>().m_itemData.Clone();
+            Check(data.Invoke(null, new object[] { sample }) != null, "ItemDataManager lookup failed");
+            log("ItemDataManager first lookup in " + extensions.Assembly.GetName().Name);
+        }
+        var patches = Harmony.GetPatchInfo(AccessTools.DeclaredMethod(typeof(ItemDrop), "AutoStackItems", Type.EmptyTypes));
+        Check(patches != null && patches.Transpilers.Count(p => p.owner == "sighsorry.FeedLikeGrandma.FeedBarrelDrops") == 1,
+            "Missing Feed Barrel drop protection");
+        if (args.Contains("-withNpcGoesLive"))
+            Check(patches.Prefixes.Count(p => p.owner == "sighsorry.NPCGoesLive" &&
+                p.PatchMethod.DeclaringType.Name == "NpcWorkOutputAutoStack") == 1, "Missing NPC output guard");
+        if (args.Contains("-withItemDataManager"))
+            Check(patches.Transpilers.Any(p => p.owner == "org.bepinex.helpers.ItemDataManager" &&
+                p.PatchMethod.Name == "HandleAutostackableItems"), "Missing ItemDataManager stack policy");
+        log("AutoStackItems owners " + string.Join(", ", patches.Owners));
+        var local = Player.m_localPlayer;
         var scene = ZNetScene.instance;
         var prefab = scene.GetPrefab("FLG_FeedBarrel");
         var hammer = db.GetItemPrefab("Hammer").GetComponent<ItemDrop>().m_itemData.m_shared.m_buildPieces;

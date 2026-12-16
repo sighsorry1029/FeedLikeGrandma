@@ -5,6 +5,8 @@ param(
     [Parameter(ParameterSetName='Effects',Mandatory)][switch]$Effects,
     [Parameter(ParameterSetName='Barrel',Mandatory)][switch]$Barrel,
     [Parameter(ParameterSetName='Barrel')][string]$PreviousItems,
+    [Parameter(ParameterSetName='Barrel')][string]$NpcGoesLiveDll,
+    [Parameter(ParameterSetName='Barrel')][string]$ItemDataManagerHostDll,
     [Parameter(ParameterSetName='Hammer',Mandatory)][switch]$Hammer,
     [Parameter(ParameterSetName='Hammer')][string]$DataForgeDll,
     [Parameter(ParameterSetName='Hammer')][string]$LayoutDirectory,
@@ -45,6 +47,13 @@ try {
     $hostDll=Join-Path $PSScriptRoot 'bin\Debug\net48\WorldHost.dll'
     $hostHash=Copy-CreaturePlugin $hostDll (Join-Path $plugins 'WorldHost.dll')
     $modHash=Copy-CreaturePlugin $inputDll (Join-Path $plugins 'FeedLikeGrandma.dll')
+    if($NpcGoesLiveDll){
+        $npcHash=Copy-CreaturePlugin (Get-Item -LiteralPath $NpcGoesLiveDll).FullName (Join-Path $plugins 'NPCGoesLive.dll')
+    }
+    if($ItemDataManagerHostDll){
+        $provider=Get-Item -LiteralPath $ItemDataManagerHostDll
+        $providerHash=Copy-CreaturePlugin $provider.FullName (Join-Path $plugins $provider.Name)
+    }
     if($PreviousItems){
         Copy-Item -LiteralPath $PreviousItems -Destination (Join-Path $session.CaptureRoot 'previous-items.dat')
     }
@@ -70,9 +79,13 @@ try {
     if($Film){$launch+=' -creatureCapture'}
     if($Hammer){$launch+=" -barrelTags $ExpectedTags"}
     if($DataForgeDll){$launch+=' -withDataForge'}
+    if($NpcGoesLiveDll){$launch+=' -withNpcGoesLive'}
+    if($ItemDataManagerHostDll){$launch+=' -withItemDataManager'}
     $evidence=@("FeedLikeGrandma $modHash run=$($session.Id)","Scenario OrbWorld $case","Args $launch",
                 "Client assembly_valheim $($manifest.assemblySha256)","Host $hostHash")
     if($DataForgeDll){$evidence+="DataForge $forgeHash layouts=$LayoutDirectory"}
+    if($NpcGoesLiveDll){$evidence+="NPCGoesLive $npcHash"}
+    if($ItemDataManagerHostDll){$evidence+="$($provider.Name) $providerHash"}
     $evidence | Set-Content -LiteralPath (Join-Path $log 'creature-input.txt') -Encoding UTF8
     if($PrepareOnly){Write-Host "Orb host compiled. No game started. $log";return}
     $proc=Start-Process -FilePath (Join-Path $root 'valheim.exe') -WindowStyle Hidden -WorkingDirectory $root -ArgumentList $launch -PassThru

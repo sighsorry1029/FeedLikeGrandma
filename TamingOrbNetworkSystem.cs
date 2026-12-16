@@ -189,12 +189,25 @@ internal static partial class TamingOrbSystem
         message = string.Empty;
         double now = Time.realtimeSinceStartupAsDouble;
         if (OrbUses.AllowRequest(peer, transaction, now)) return false;
-        message = OrbBlockMessage(peer, now);
+        message = OrbBlockToken(peer, now);
         return true;
     }
 
-    private static string OrbBlockMessage(long peer, double now) =>
-        FeedLocalization.Text(OrbUses.RetryLimited(peer, now) ? "$flg_taming_orb_retry" : "$flg_taming_orb_pending");
+    private static string OrbBlockToken(long peer, double now) =>
+        OrbUses.RetryLimited(peer, now) ? FeedLocalization.OrbRetryToken : FeedLocalization.OrbPendingToken;
+
+    // Keep wait notices identifiable across languages in the existing message field.
+    // Older clients also localize these tokens in MessageHud.ShowMessage.
+    private static string OrbRejectionText(string token) =>
+        token is FeedLocalization.OrbPendingToken or FeedLocalization.OrbRetryToken ? token : FeedLocalization.Text(token);
+
+    private static void ShowOrbRejection(Player player, string message)
+    {
+        if (message is FeedLocalization.OrbPendingToken or FeedLocalization.OrbRetryToken)
+            FeedLocalization.Message(player, message);
+        else
+            player.Message(MessageHud.MessageType.Center, message);
+    }
 
     private static bool BeginNetworkCapture(
         Player player,
@@ -339,7 +352,7 @@ internal static partial class TamingOrbSystem
         void RejectCapture(string token)
         {
             OrbUses.Reject(sender, request.TransactionId, Time.realtimeSinceStartupAsDouble);
-            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, FeedLocalization.Text(token)));
+            SendCapturePreparedToPeer(sender, OrbCapturePrepared.Failure(request, OrbRejectionText(token)));
         }
 
         ZDO? requesterZdo = ZDOMan.instance.GetZDO(request.RequesterId);
@@ -373,7 +386,7 @@ internal static partial class TamingOrbSystem
         if (ServerOrbActionLocks.TryGetValue(request.OrbId, out string orbLockedBy) &&
             !orbLockedBy.Equals(request.TransactionId, StringComparison.Ordinal))
         {
-            RejectCapture("$flg_taming_orb_pending");
+            RejectCapture(FeedLocalization.OrbPendingToken);
             return;
         }
 
@@ -961,7 +974,7 @@ internal static partial class TamingOrbSystem
 
         if (ServerReleaseTransactions.Count >= MaxOrbServerTransactions)
         {
-            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text("$flg_taming_orb_pending")));
+            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.OrbPendingToken));
             return;
         }
 
@@ -975,13 +988,13 @@ internal static partial class TamingOrbSystem
         void RejectRelease(string token)
         {
             OrbUses.Reject(sender, request.TransactionId, Time.realtimeSinceStartupAsDouble);
-            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, FeedLocalization.Text(token)));
+            SendReleaseApprovalToPeer(sender, OrbReleaseApproval.Failure(request, OrbRejectionText(token)));
         }
 
         if (ServerOrbActionLocks.TryGetValue(request.OrbId, out string lockedBy) &&
             !lockedBy.Equals(request.TransactionId, StringComparison.Ordinal))
         {
-            RejectRelease("$flg_taming_orb_pending");
+            RejectRelease(FeedLocalization.OrbPendingToken);
             return;
         }
 
@@ -1237,8 +1250,7 @@ internal static partial class TamingOrbSystem
         else
         {
             ResolveOrbItem(transaction.Request.TransactionId, transaction.Request.OrbId, false);
-            player.Message(
-                MessageHud.MessageType.Center,
+            ShowOrbRejection(player,
                 string.IsNullOrWhiteSpace(message)
                     ? FeedLocalization.Text("$flg_taming_orb_release_failed")
                     : message);
@@ -1255,7 +1267,7 @@ internal static partial class TamingOrbSystem
 
             if (!string.IsNullOrWhiteSpace(message))
             {
-                player.Message(MessageHud.MessageType.Center, message);
+                ShowOrbRejection(player, message);
             }
         }
     }

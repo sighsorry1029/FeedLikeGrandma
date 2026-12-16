@@ -198,6 +198,8 @@ Supported ItemDataManager copies can also participate in EpicLoot ground stackin
 
 With the coordinated FineDining update installed, FineDining owns both the ItemDataManager merge and its own expiry/freshness composition; FeedLikeGrandma only filters protected barrel drops. Without FineDining, FeedLikeGrandma owns the ItemDataManager merge. Older FineDining builds that do not declare this shared contract still refuse the combined EpicLoot/ItemDataManager route; update both mods together. Install the same coordinated DLLs on the host/server and clients, then restart. Provider discovery uses active ground-stack or inventory patches, including the inventory patches that remain if a compatibility plugin removed an original ground-stack patch. It does not initialize every bundled manager just because its DLL is present.
 
+NPCGoesLive can prevent ground items from auto-stacking within 4 meters of a marked NPC work output. Feed Barrels keep dispensing with this guard active. If EpicLoot replaces ground stacking, the NPC guard must run first. Other mods such as FineDining can have their own compatibility checks.
+
 The Feed Barrel appears under **Misc**, **Storage**, and **Food** in the Hammer menu. Its recipe, material, columns, and rows are configurable. The default inventory is 6 by 2. With **Ectoplasm** (the default), the knots glow and faint green streaks follow the growth rings at both ends. Choose **Default** for plain wood.
 
 DataForge keeps custom tab assignments. If a server's existing layout shows the barrel only under **Show All**, the host can add `FLG_FeedBarrel` to the desired Hammer tab's `pieces` list in the active `BepInEx/config/DataForge/hammerLayout.on.yml` or `hammerLayout.off.yml`. Keep the other entries and leave the generated reference file alone.
@@ -228,6 +230,8 @@ You see and hear the orb as soon as you start a valid capture or release. Green 
 Dropped orbs float between two rotating chitin rings. Up close, a filled orb shows a miniature of its creature, or a portrait if the model cannot be displayed.
 
 Once the server confirms a capture or release, all your Orbs share a **fixed 1-second cooldown**. Other players can use their Orbs independently.
+
+To hide capture and release confirmations, wait notices and retry prompts, turn **Show Taming Orb Center Messages** off under **01 - General**. This setting defaults to **On** and applies only to your screen. Errors, rejection reasons and recovery messages remain visible. Older servers may still send wait notices as plain text.
 
 Wait for the current action to finish before using another Orb. If a new action fails server validation, wait a quarter of a second before trying again. Repeated clicks do not extend this delay. You can still check a pending Orb, and the game retries unanswered requests automatically.
 

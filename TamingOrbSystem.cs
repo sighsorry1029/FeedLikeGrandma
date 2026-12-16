@@ -188,14 +188,14 @@ internal static partial class TamingOrbSystem
         double now = Time.realtimeSinceStartupAsDouble;
         if (!OrbUses.CanStart(peer, now))
         {
-            player.Message(MessageHud.MessageType.Center, OrbBlockMessage(peer, now));
+            FeedLocalization.Message(player, OrbBlockToken(peer, now));
             return true;
         }
         // A second hotbar slot can be used before the first approval reaches a remote player.
         float cutoff = Time.realtimeSinceStartup - OrbPrepareTimeoutSeconds;
         if (!ClientCaptureTransactions.Values.Any(tx => tx.StartedRealtime > cutoff) &&
             !ClientReleaseTransactions.Values.Any(tx => tx.StartedRealtime > cutoff)) return false;
-        FeedLocalization.Message(player, "$flg_taming_orb_pending");
+        FeedLocalization.Message(player, FeedLocalization.OrbPendingToken);
         return true;
     }
 
@@ -248,7 +248,7 @@ internal static partial class TamingOrbSystem
     {
         if (HasPendingOrbItem(item))
         {
-            FeedLocalization.Message(player, "$flg_taming_orb_pending");
+            FeedLocalization.Message(player, FeedLocalization.OrbPendingToken);
             return true;
         }
 
@@ -319,7 +319,7 @@ internal static partial class TamingOrbSystem
 
         if (HasPendingOrbItem(item))
         {
-            FeedLocalization.Message(player, "$flg_taming_orb_pending");
+            FeedLocalization.Message(player, FeedLocalization.OrbPendingToken);
             return true;
         }
 

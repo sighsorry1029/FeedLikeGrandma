@@ -9,9 +9,8 @@ using HarmonyLib;
 using Mono.Cecil;
 
 // Uses original game assemblies and installed optional-mod transpiler bodies.
-// Fixtures suppress only ItemInfo's broad startup initializer (it hooks Player
-// methods requiring native Unity during JIT), or FineDiningPlugin's ServerSync
-// startup initializer (even a logging reference triggers it during Mono JIT).
+// Some fixtures suppress ItemInfo, FineDiningPlugin or NpcWorkOutputs static
+// initialization to avoid JITing native Unity calls outside the game.
 // The transpiler and helper bodies remain intact. Never call the resulting Unity
 // method or foreign item-data/expiry helpers; this is not full plugin startup.
 internal static class AzuStackCompositionChecks
@@ -22,7 +21,7 @@ internal static class AzuStackCompositionChecks
     private static MethodInfo _target, _filter, _ownTranspiler;
     private static int _passed, _countingRuns;
 
-    internal static int Run(Type protection, string scenario, string pluginDirectory)
+    internal static int Run(Type protection, string scenario, string pluginDirectory, string optionalDll)
     {
         _protection = protection;
         _target = AccessTools.DeclaredMethod(typeof(ItemDrop), "AutoStackItems", Type.EmptyTypes);
@@ -30,10 +29,106 @@ internal static class AzuStackCompositionChecks
         _ownTranspiler = protection.GetMethod("Transpiler", All);
         Set("_target", _target); Set("_transpiler", _ownTranspiler);
         if (scenario == "mutations") CheckMutations();
+        else if (scenario.StartsWith("npc-", StringComparison.Ordinal)) CheckNpc(optionalDll, pluginDirectory, scenario);
         else CheckForeignComposition(pluginDirectory, scenario);
         System.Console.WriteLine("PASS: " + _passed + " stack composition checks: " + scenario);
-        System.Console.WriteLine("Scope: original game IL/Harmony detours and installed-mod transpiler bodies; explicit fixtures suppress only FineDiningPlugin or ItemInfo startup initializers. No Unity execution, item metadata callbacks, world/network simulation, or full plugin startup.");
+        System.Console.WriteLine("Scope: original game IL and Harmony detours. Fixtures may suppress FineDiningPlugin, ItemInfo or NpcWorkOutputs initialization. No Unity execution, item metadata callbacks or full plugin startup.");
         return 0;
+    }
+
+    private static void CheckNpc(string npcDll, string otherDll, string scenario)
+    {
+        if (scenario is not ("npc-first" or "npc-last" or "npc-changed" or "npc-rebuilt" or "npc-wrapped" or "npc-epic"))
+            throw new ArgumentException("Unknown NPC scenario: " + scenario);
+        const string npcType = "ServerSyncModTemplate.Npcs.NpcWorkOutputAutoStack";
+        var npc = new Harmony("sighsorry.NPCGoesLive");
+        var own = new Harmony(OwnId);
+        bool epic = scenario == "npc-epic";
+        var other = new Harmony(epic ? "randyknapp.mods.epicloot" : "org.bepinex.helpers.ItemDataManager");
+        Assembly assembly;
+        if (scenario == "npc-changed" || scenario == "npc-rebuilt")
+        {
+            using var source = AssemblyDefinition.ReadAssembly(npcDll);
+            source.MainModule.Mvid = Guid.NewGuid();
+            source.Name.Version = new System.Version(9, 8, 7, 6);
+            if (scenario == "npc-changed")
+                source.MainModule.GetType(npcType).Methods.Single(m => m.Name == "Prefix")
+                    .Body.Instructions.Single(i => i.Operand is float range && range == 16f).Operand = 25f;
+            using var stream = new MemoryStream();
+            source.Write(stream);
+            assembly = Assembly.Load(stream.ToArray());
+        }
+        else if (scenario == "npc-wrapped")
+            // Detouring the veto itself JITs the work list initializer, which needs a live ZDO runtime.
+            assembly = WithoutRuntimeStartup(npcDll, npcType, "Prefix", "ServerSyncModTemplate.Npcs.NpcWorkOutputs");
+        else assembly = Assembly.LoadFrom(npcDll);
+        var prefix = assembly.GetType(npcType, true).GetMethod("Prefix", All);
+        void PatchItemDataManager()
+        {
+            const string type = "ItemDataManager.ItemInfo";
+            const string name = "HandleAutostackableItems";
+            var provider = WithoutRuntimeStartup(otherDll, type, name, type);
+            other.Patch(_target, transpiler: new HarmonyMethod(provider.GetType(type, true).GetMethod(name, All)));
+        }
+        try
+        {
+            bool late = scenario == "npc-last";
+            if (!late) npc.Patch(_target, prefix: new HarmonyMethod(prefix));
+            if (scenario == "npc-first") PatchItemDataManager();
+            own.Patch(_target, transpiler: new HarmonyMethod(_ownTranspiler) { priority = Priority.Last });
+            if (scenario == "npc-changed")
+            {
+                Reject(Validate, "same NPC signature with changed radius rejected");
+                return;
+            }
+            Validate();
+            if (late)
+            {
+                PatchItemDataManager();
+                Validate();
+                npc.Patch(_target, prefix: new HarmonyMethod(prefix));
+                Validate();
+            }
+            if (scenario == "npc-first" || late)
+            {
+                var body = PatchProcessor.GetCurrentInstructions(_target);
+                Require(body.Count(i => i.Calls(_filter)) == 1 &&
+                    body.Count(i => i.operand is MethodInfo m && m.Name == "IsStackableItemDrop") == 1 &&
+                    body.Count(i => i.operand is MethodInfo m && m.Name == "ApplyCustomItemDataStackableAutoStack") == 1,
+                    "NPC veto leaves both candidate policies and data transfer intact");
+            }
+            if (epic)
+            {
+                var replacement = Assembly.LoadFrom(otherDll).GetType("EpicLoot.MagicItemData+ItemDrop_AutoStackItems_Patch", true)
+                    .GetMethod("Prefix", All);
+                other.Patch(_target, prefix: new HarmonyMethod(replacement) { after = new[] { npc.Id } });
+                Validate();
+                Require(PatchProcessor.GetCurrentInstructions(replacement).Count(i => i.Calls(_filter)) == 1,
+                    "one FLG filter in EpicLoot after the NPC veto");
+                other.UnpatchSelf();
+                other.Patch(_target, prefix: new HarmonyMethod(replacement) { before = new[] { npc.Id } });
+                Reject(Validate, "replacement cannot run before the NPC veto");
+                return;
+            }
+            if (scenario == "npc-wrapped")
+            {
+                other.Patch(prefix, prefix: new HarmonyMethod(Method(nameof(ForeignPrefix))));
+                Reject(Validate, "late change to the NPC guard is rejected even after a successful check");
+                other.Unpatch(prefix, Method(nameof(ForeignPrefix)));
+                Validate();
+            }
+            npc.Patch(_target, prefix: new HarmonyMethod(prefix));
+            Reject(Validate, "duplicate NPC prefix is rejected");
+            npc.UnpatchSelf();
+            Validate();
+            npc.Patch(_target, prefix: new HarmonyMethod(Method(nameof(ForeignPrefix))));
+            Reject(Validate, "NPC owner alone grants no permission");
+        }
+        finally
+        {
+            _protection.Assembly.GetType("FeedLikeGrandma.FeedEpicLootStackCompatibility").GetMethod("Shutdown", All).Invoke(null, null);
+            own.UnpatchSelf(); npc.UnpatchSelf(); other.UnpatchSelf();
+        }
     }
 
     private static void CheckForeignComposition(string directory, string scenario)

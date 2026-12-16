@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2
+
+- Fixed an issue that stopped Feed Barrels from dispensing food when NPCGoesLive protected NPC work outputs from automatic stacking. The protection stays active, including when ItemDataManager is present.
+- Added **Show Taming Orb Center Messages** under **01 - General**. This setting defaults to **On** and applies only to your screen. Turn it off to hide capture and release confirmations, cooldown notices and retry prompts. Errors, rejection reasons and recovery messages remain visible.
+- For multiplayer, update the host or dedicated server and all clients to 1.3.2, then restart.
+
 ## 1.3.1
 
 - Fixed a Hammer menu issue that could leave the Feed Barrel visible only under **Show All**. You can now find it under **Misc**, **Storage**, and **Food**.

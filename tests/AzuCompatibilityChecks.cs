@@ -55,7 +55,7 @@ internal static class AzuCompatibilityChecks
         if (args[4].StartsWith("compose:", StringComparison.Ordinal))
         {
             string[] parts = args[4].Split(new[] { ':' }, 3);
-            return AzuStackCompositionChecks.Run(_protection, parts[1], parts[2]);
+            return AzuStackCompositionChecks.Run(_protection, parts[1], parts[2], args[1]);
         }
         if (args[4] != "original") return CheckVariant(args[1], args[4]);
         Assembly azu = Assembly.LoadFrom(args[1]);

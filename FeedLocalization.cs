@@ -8,6 +8,8 @@ internal static class FeedLocalization
 {
     internal const string TamingOrbNameToken = "$flg_taming_orb";
     internal const string TamingOrbDescriptionToken = "$flg_taming_orb_description";
+    internal const string OrbPendingToken = "$flg_taming_orb_pending";
+    internal const string OrbRetryToken = "$flg_taming_orb_retry";
     internal const string FeedBarrelNameToken = "$flg_feed_barrel";
     internal const string FeedBarrelDescriptionToken = "$flg_feed_barrel_description";
 
@@ -36,6 +38,11 @@ internal static class FeedLocalization
 
     internal static void Message(Player player, string token, params object[] args)
     {
+        if ((token is OrbPendingToken or OrbRetryToken or "$flg_taming_orb_captured" or "$flg_taming_orb_released") &&
+            ReferenceEquals(player, Player.m_localPlayer) &&
+            FeedLikeGrandmaPlugin.ShowTamingOrbCenterMessages?.Value == FeedLikeGrandmaPlugin.Toggle.Off)
+            return;
+
         player.Message(MessageHud.MessageType.Center, Format(token, args));
     }
 }
